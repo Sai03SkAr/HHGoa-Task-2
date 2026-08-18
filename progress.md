@@ -1,6 +1,6 @@
 # Progress Tracker
 
-**Last updated:** Aug 18, 2026 · **Test status:** `..................................                                       [100%]`
+**Last updated:** Aug 18, 2026 (johniton branch, Person A track) · **Test status:** 218 passing, 0 failing
 Read this file first if you are picking up the project. It records what is done,
 what is proven by measurement, what is broken, and what is left.
 
@@ -13,12 +13,16 @@ Companion docs: [plan.md](plan.md) (what & why) · [docs/DECISIONS.md](docs/DECI
 ```bash
 uv venv --python 3.12 .venv
 uv pip install pydantic pytest fastapi uvicorn httpx numpy hnswlib fastembed datasets
-.venv/bin/python -m pytest tests/          # 178 tests, fully offline, ~1s
+.venv/bin/python -m pytest tests/          # 218 tests, fully offline, ~1s
 ```
 
-Rebuild the corpus (needs the parquet, see §3):
+Rebuild the corpus — the parquet symlink that used to be committed pointed at
+one contributor's local Mac cache and was removed (see git log); fetch your
+own copy first:
 ```bash
-PYTHONPATH=src .venv/bin/python -m vrag.data.ingest --max-queries 6000
+.venv/bin/python -c "from huggingface_hub import hf_hub_download; \
+  print(hf_hub_download('ai4bharat/MSMARCO-XI', 'validation/hinval.parquet', repo_type='dataset'))"
+PYTHONPATH=src .venv/bin/python -m vrag.data.ingest --parquet <path printed above> --max-queries 6000
 ```
 
 Run the benchmarks:
@@ -34,7 +38,7 @@ PYTHONPATH=src .venv/bin/python -m vrag.bench.guardrail_eval --sweep
 
 | # | Requirement | Status | Evidence |
 |---|---|---|---|
-| 1 | Speech-to-text | 🟡 code done, unverified | Both providers implemented; **needs an API key to prove** |
+| 1 | Speech-to-text | 🟡 code hardened, unverified | Both providers implemented + hardened (fixed a Sarvam model/endpoint mismatch, added HTTP error surfacing, 16 offline tests); frontend done (lang toggle, level meter, error states); deployment config written. **Still needs an API key + a live mic to prove** — see [PERSON_A.md](PERSON_A.md) status table |
 | 2 | Chunking (vast) | 🟢 done, running | 9 strategies + labelled bake-off |
 | 3 | < 200ms | 🟢 **PASS incl. P100** | core RAG P50 **14.3ms** / P70 16.7 / **P100 172.6ms** |
 | 4 | P50/P70/P100 | 🟢 done | per-stage, cold+warm, 200 queries — [bench_results/LATENCY.md](bench_results/LATENCY.md) |
@@ -56,7 +60,8 @@ Legend: 🟢 done · 🟡 partial/blocked · 🔴 not started
 | `guardrails/` | input, retrieval, grounding | 33 |
 | `harness/resilience,cache` | retry, breaker, semantic cache | 25 |
 | `harness/orchestrator.py` | the pipeline | 25 |
-| **Total** | | **178 passing, 0 failing** |
+| `stt/` (mocked HTTP) | ElevenLabs + Sarvam response parsing, error surfacing | 16 |
+| **Total** | | **218 passing, 0 failing** |
 
 ---
 
@@ -156,7 +161,7 @@ File map: [OWNERSHIP.md](OWNERSHIP.md)
 
 | File | Scope | Own key | First task |
 |---|---|---|---|
-| [PERSON_A.md](PERSON_A.md) | STT, frontend, deployment | ElevenLabs + Sarvam | Make STT actually work (never run live) |
+| [PERSON_A.md](PERSON_A.md) | STT, frontend, deployment | ElevenLabs + Sarvam | 🟡 code hardened + tested offline, frontend done, deploy config written — **still needs a live key + real mic**, see status table in PERSON_A.md |
 | [PERSON_B.md](PERSON_B.md) | Chunking, index, guardrails | **none — fully offline** | Out-of-corpus abstention (70% → 90%) |
 | [PERSON_C.md](PERSON_C.md) | LLM, harness, API, answer quality | Groq | Wire up a real LLM (never run) |
 
@@ -167,7 +172,8 @@ Non-technical requirements (videos, posts, form): [SUBMISSION.md](SUBMISSION.md)
    requirement #6 is explicitly what the brief asks us to *show*.
 2. **Real LLM generation** (C1) — no real model has ever run in this pipeline; all 200
    benchmark answers came from the extractive path or mocks.
-3. **STT verification** (A1) — both providers are written from docs and never run live.
+3. **STT verification** (A1) — both providers are hardened and offline-tested (johniton
+   branch), but neither has touched a real API call or a real microphone yet.
 
 ## 7. Known limitations
 

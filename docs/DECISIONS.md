@@ -41,6 +41,18 @@ the geography claim but does not by itself prove end-to-end STT is faster. There
 both providers are implemented behind `STTProvider`, and `bench/stt` measures them
 head-to-head on identical audio. Switching is one env var (`STT_PROVIDER`).
 
+**Addendum, johniton branch, Aug 18:** found and fixed a real bug while hardening the
+providers for A1 — `sarvam.py` called the `/speech-to-text` (transcribe) endpoint with
+a `saaras` model name, but `saaras` is Sarvam's *translate*-to-English model family;
+`/speech-to-text` needs `saarika`. Switched the default to `saarika:v2.3` and made both
+providers' model names overridable via env (`ELEVENLABS_STT_MODEL` / `SARVAM_STT_MODEL`)
+without a redeploy. `src/vrag/bench/stt_eval.py` (the head-to-head harness this decision
+calls for) now exists and is offline-tested, but **has not been run against real audio or
+a real key** — no microphone or API key was available in that session. The decision to
+default to ElevenLabs therefore still rests on the network-RTT-parity + published-latency
+argument above, not on a real WER/latency comparison. That comparison is still the
+open item that would actually settle this.
+
 ---
 
 ## D-006 · Corpus: Hindi validation parquet only (461.9 MB), not the 55.6 GB dataset

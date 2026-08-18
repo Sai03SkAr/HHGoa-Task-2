@@ -3,6 +3,22 @@
 **Scope:** speech-to-text, the web frontend, and getting the service running on a public
 URL. Entirely self-contained — you do not need anything from B or C.
 
+## Status (branch `johniton`, Aug 18 2026)
+
+Worked this session, in the order below — **honest state, not a completion claim**:
+
+| Task | State | What's verified vs. not |
+|---|---|---|
+| A1 STT hardening | 🟡 done, unverified live | Fixed a real bug: Sarvam's `/speech-to-text` endpoint was called with a `saaras` (translate) model name instead of `saarika` (transcribe) — see `src/vrag/stt/sarvam.py`. Added HTTP-error body surfacing and env-var model overrides (`ELEVENLABS_STT_MODEL`, `SARVAM_STT_MODEL`). 16 new offline tests in `tests/test_stt.py` prove response *parsing* is correct against realistic payloads. **Still unproven against a live key** — no ELEVENLABS_API_KEY / SARVAM_API_KEY in this environment. Request-shape bugs (field names, auth headers) can only surface with a real call. |
+| A2 STT benchmark | 🟡 harness built, never run | `src/vrag/bench/stt_eval.py` — WER + latency, P50/P70/P100 per language per provider, writes `bench_results/STT.md`. `--generate-manifest` samples reference text from the corpus; the 10 Hinglish rows are left as explicit placeholders (the corpus has no code-mixed text — don't fabricate it). **No audio was recorded and no key was available**, so this has never produced a real number. Whoever has a mic and keys: run the two-step workflow in the module docstring. |
+| A3 streaming STT | 🔴 not started | Lowest priority per the estimate table below; correctly deferred. |
+| A4 frontend | 🟢 done | Language toggle (en-IN/hi-IN, wired to `/voice`'s `language` field), a live level meter during recording (Web Audio `AnalyserNode`, no libraries), a mobile breakpoint at 520px, and explicit error states: mic-permission-denied vs. no-mic-found vs. generic, empty-audio-capture, server-unreachable (health check now polls every 5s and gates `ask()`), and HTTP error bodies surfaced instead of a bare status code. |
+| A5 deployment | 🟡 written, unverified | `Dockerfile`, `.dockerignore`, `fly.toml` (Mumbai/`bom`, `min_machines_running=1`, 2GB, health check on `/health`). **Docker is not installed in this sandbox**, so the image has never actually been built or run — treat it as a first draft to build and fix, not a working deploy. |
+
+**The honest gap that remains:** nothing in the STT path has touched a real API or a real microphone. That is the single biggest risk to this track — see A1's original framing below, which is still exactly right.
+
+---
+
 **Files you own:** `src/vrag/stt/**` · `web/**` · `Dockerfile` · `src/vrag/bench/stt_eval.py` · `tests/test_stt.py`
 **Do not edit:** `src/vrag/contracts.py` (shared, frozen) or anything owned by B/C — see [OWNERSHIP.md](OWNERSHIP.md)
 
