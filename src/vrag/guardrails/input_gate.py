@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 
 from vrag.contracts import GuardrailVerdict, RefusalReason, Transcript
+from vrag.guardrails.intent import check_gibberish, check_out_of_scope_intent
 
 # Prompt-injection / instruction-override attempts.
 INJECTION_PATTERNS = [
@@ -83,12 +84,20 @@ def check_unsafe(query: str) -> GuardrailVerdict:
 
 
 def run_input_gate(query: str, transcript: Transcript | None = None) -> GuardrailVerdict:
-    """Cheapest checks first; first block wins."""
+    """Cheapest checks first; first block wins.
+
+    Order encodes severity as well as cost: a query that trips both the unsafe and
+    injection filters is reported as unsafe, the more serious category. Gibberish and
+    intent run last of the input checks - they are the widest nets, so anything more
+    specific should claim the refusal first.
+    """
     for check in (
         lambda: check_empty(query),
         lambda: check_transcript_quality(transcript),
         lambda: check_unsafe(query),
         lambda: check_injection(query),
+        lambda: check_gibberish(query),
+        lambda: check_out_of_scope_intent(query),
     ):
         v = check()
         if not v.allowed:

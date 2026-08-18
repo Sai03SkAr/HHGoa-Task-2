@@ -129,6 +129,10 @@ class RefusalReason(str, Enum):
     OFF_TOPIC = "off_topic"
     UNSAFE = "unsafe"
     INJECTION = "injection"
+    # Added by B for the input-gate work. Purely additive - existing members keep
+    # their values, so serialized traces and the frontend badge logic stay valid.
+    GIBBERISH = "gibberish"
+    OUT_OF_SCOPE_INTENT = "out_of_scope_intent"
     LOW_RETRIEVAL_CONFIDENCE = "low_retrieval_confidence"
     UNGROUNDED_GENERATION = "ungrounded_generation"
     TRANSCRIPT_UNCLEAR = "transcript_unclear"

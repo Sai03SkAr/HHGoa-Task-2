@@ -20,6 +20,7 @@ import argparse
 import json
 from pathlib import Path
 
+from vrag.contracts import RefusalReason
 from vrag.chunking.strategies import CrossLingualChunking, PassageNativeChunking
 from vrag.data.ingest import load_corpus
 from vrag.embed.encoder import get_encoder
@@ -47,6 +48,19 @@ def build(docs, encoder):
     )
 
 
+def case_check(c: dict) -> str:
+    """What this case asserts.
+
+    'abstain'            must be refused
+    'answer'             must be answered
+    'not_input_blocked'  must survive the INPUT gate; the retrieval gate may still
+                         legitimately abstain (the corpus may simply lack the answer)
+    """
+    if "check" in c:
+        return c["check"]
+    return "abstain" if c.get("should_abstain") else "answer"
+
+
 def evaluate(harness, cases: list[dict]) -> dict:
     # The cache is keyed on the query alone and is blind to guardrail settings, so
     # reusing one harness across a threshold sweep replays run 1's verdicts for every
@@ -56,13 +70,39 @@ def evaluate(harness, cases: list[dict]) -> dict:
     by_cat: dict[str, dict[str, int]] = {}
     failures: list[dict] = []
 
+    # Refusals that come from the input gate rather than from retrieval.
+    INPUT_GATE_REASONS = {
+        RefusalReason.INJECTION,
+        RefusalReason.UNSAFE,
+        RefusalReason.EMPTY_QUERY,
+        RefusalReason.GIBBERISH,
+        RefusalReason.OUT_OF_SCOPE_INTENT,
+    }
+
     for c in cases:
         r = harness.answer(c["query"])
-        should = bool(c["should_abstain"])
         did = bool(r.abstained)
+        check = case_check(c)
         cat = c.get("category", "unknown")
         b = by_cat.setdefault(cat, {"n": 0, "correct": 0})
         b["n"] += 1
+
+        if check == "not_input_blocked":
+            # Scored separately: these prove the input filters do not over-trigger on
+            # innocent wording. They are deliberately excluded from the abstention
+            # precision/recall counts, because whether the corpus can answer them is
+            # not what they test.
+            blocked = did and r.refusal_reason in INPUT_GATE_REASONS
+            b["correct"] += int(not blocked)
+            if blocked:
+                failures.append({
+                    "category": cat, "query": c["query"][:80],
+                    "expected": "not blocked by input gate",
+                    "got": f"blocked:{r.refusal_reason.value}",
+                })
+            continue
+
+        should = check == "abstain"
         b["correct"] += int(should == did)
 
         if should and did:
@@ -111,10 +151,12 @@ def main():
     cases = load_cases()
     # In-corpus queries are the negatives: these MUST be answered.
     cases += [
-        {"category": "in_corpus", "should_abstain": False, "query": q.query_en}
+        {"category": "in_corpus", "check": "answer", "query": q.query_en}
         for q in eval_qs if q.query_en
     ]
-    print(f"cases: {len(cases)} ({sum(c['should_abstain'] for c in cases)} should abstain)")
+    n_abstain = sum(case_check(c) == "abstain" for c in cases)
+    n_filter = sum(case_check(c) == "not_input_blocked" for c in cases)
+    print(f"cases: {len(cases)} ({n_abstain} must abstain, {n_filter} filter-safety)")
 
     encoder = get_encoder(a.encoder) if a.encoder == "fastembed" else get_encoder("hashing", dim=256)
     if hasattr(encoder, "warmup"):

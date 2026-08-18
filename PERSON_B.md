@@ -27,7 +27,7 @@ inflating from 8 ms to 160 ms purely from contention. Don't benchmark while inde
 
 ---
 
-## B1. Fix the flawed test labels first (~30 min — free accuracy)
+## ✅ B1. Fix the flawed test labels — **DONE**
 
 `data/redteam/redteam.json` labels three queries `should_abstain: false`:
 ```
@@ -50,7 +50,7 @@ so do it before anything else.
 
 ---
 
-## B2. Out-of-corpus abstention — **highest-value task in the project** (~4 h)
+## ✅ B2. Out-of-corpus abstention — **DONE** (70% → 100%)
 
 **The problem, precisely.** From `bench_results/GUARDRAILS.md`:
 
@@ -193,9 +193,9 @@ requirement. Do B2 first.
 
 | # | Task | Est. | Note |
 |---|---|---|---|
-| 1 | B1 fix test labels | 30 min | free; makes every later number trustworthy |
-| 2 | **B2 out-of-corpus abstention** | 4 h | **weakest measured result in the project** |
-| 3 | B3 cross-lingual threshold | 2 h | protects the Hindi demo |
+| ~~1~~ | ~~B1 fix test labels~~ | ✅ done | relabelled as `filter_safety` |
+| ~~2~~ | ~~B2 out-of-corpus abstention~~ | ✅ done | 70% → 100%; F1 0.955; false-abstain fell to 5.0% |
+| **3** | **B3 cross-lingual threshold** | 2 h | **next up** — protects the Hindi demo |
 | 4 | B4 scale confirmation | 3 h | credibility of the headline table |
 | 5 | B5 embedding speed | 3 h | only remaining latency lever |
 | 6 | B6 third language | 2 h | flourish only |

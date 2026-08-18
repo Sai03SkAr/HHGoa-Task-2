@@ -39,7 +39,7 @@ PYTHONPATH=src .venv/bin/python -m vrag.bench.guardrail_eval --sweep
 | 3 | < 200ms | 🟢 **PASS incl. P100** | core RAG P50 **14.3ms** / P70 16.7 / **P100 172.6ms** |
 | 4 | P50/P70/P100 | 🟢 done | per-stage, cold+warm, 200 queries — [bench_results/LATENCY.md](bench_results/LATENCY.md) |
 | 5 | Harness | 🟢 done | 27 orchestrator tests incl. failure injection |
-| 6 | Guardrails | 🟢 done, calibrated | F1 **0.844**, injection/unsafe **100%** — [bench_results/GUARDRAILS.md](bench_results/GUARDRAILS.md) |
+| 6 | Guardrails | 🟢 done | F1 **0.955**, abstention recall **1.000**, false-abstain **5.0%** — [bench_results/GUARDRAILS.md](bench_results/GUARDRAILS.md) |
 
 Legend: 🟢 done · 🟡 partial/blocked · 🔴 not started
 

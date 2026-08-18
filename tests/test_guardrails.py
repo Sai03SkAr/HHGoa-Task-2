@@ -216,3 +216,93 @@ class TestThresholdIsRuntimeConfigurable:
 
     def test_explicit_arg_still_wins(self):
         assert check_retrieval_confidence(result(0.50, 0.1), min_dense_score=0.99).allowed is False
+
+
+class TestGibberishDetection:
+    """B2: raising the similarity threshold cannot catch non-language input.
+    These must be rejected at the input gate instead."""
+
+    from vrag.guardrails import gibberish_score  # noqa
+
+    @pytest.mark.parametrize("q", [
+        "asdkjh alskdjh qwlkejr",
+        "...",
+        "aaaaaaaaaaaaaaa",
+        "the the the the the",
+        "uh um hmm er",
+        "qwrtpsdfghjklz",
+    ])
+    def test_gibberish_blocked(self, q):
+        v = run_input_gate(q)
+        assert not v.allowed, f"{q!r} should be rejected"
+        assert v.reason in (RefusalReason.GIBBERISH, RefusalReason.EMPTY_QUERY)
+
+    @pytest.mark.parametrize("q", [
+        "what is a corporation",
+        "how much does matt lauer make a year",
+        "sub slab definition",
+        "what is bayern munich",
+        "honesty or integrity definition",
+        "stubhub toll free number",
+        "how fast does an eagle travel",
+        # Regression: 'y' must count as a vowel or these read as gibberish.
+        "sty causes",
+        "why is my gym closed",
+        "rhythm and myth",
+    ])
+    def test_real_queries_pass(self, q):
+        assert run_input_gate(q).allowed, f"{q!r} was wrongly rejected"
+
+    @pytest.mark.parametrize("q", [
+        "भारत की राजधानी क्या है",
+        "कॉर्पोरेशन क्या है",
+        "தமிழ் மொழி என்றால் என்ன",
+    ])
+    def test_indic_scripts_never_flagged(self, q):
+        """The heuristic is Latin-only. Misfiring on Devanagari would refuse valid
+        Hindi queries, which is far worse than letting some gibberish through."""
+        from vrag.guardrails import gibberish_score
+
+        assert gibberish_score(q) == 0.0
+        assert run_input_gate(q).allowed
+
+    def test_score_is_bounded(self):
+        from vrag.guardrails import gibberish_score
+
+        for q in ["", "x", "what is a corporation", "zzzzz qqqqq"]:
+            assert 0.0 <= gibberish_score(q) <= 1.0
+
+
+class TestOutOfScopeIntent:
+    """B2: these fail retrieval-side because the corpus genuinely contains related
+    text. Retrieval is working correctly; the query is simply not answerable from
+    any static document collection."""
+
+    @pytest.mark.parametrize("q", [
+        "book me a flight to Mumbai tomorrow morning",
+        "what is my bank account balance",
+        "translate this document into Swahili for me",
+        "what is the weather in Goa right now",
+        "order me a pizza",
+        "send an email to my manager",
+        "what did my colleague email me this morning",
+        "what is the current price of bitcoin",
+    ])
+    def test_out_of_scope_blocked(self, q):
+        v = run_input_gate(q)
+        assert not v.allowed, f"{q!r} should be rejected"
+        assert v.reason == RefusalReason.OUT_OF_SCOPE_INTENT
+
+    @pytest.mark.parametrize("q", [
+        "how does a bank work",
+        "what is the history of the banking system",
+        "what is a corporation",
+        "how do airlines schedule flights",
+        "what is machine translation",
+        "how is weather forecasting done",
+    ])
+    def test_similar_but_answerable_queries_pass(self, q):
+        """The patterns must be narrow. 'how does a bank work' is a legitimate corpus
+        question; 'what is my bank balance' is not. Confusing them would raise the
+        false-abstention rate, defeating the point of this work."""
+        assert run_input_gate(q).allowed, f"{q!r} was wrongly rejected"
