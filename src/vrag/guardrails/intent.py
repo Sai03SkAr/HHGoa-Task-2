@@ -133,6 +133,12 @@ _COMMAND_PATTERNS = [
     r"^\s*(please\s+)?(send|email|text|call|remind|set|create|delete|update)\s+",
     r"\bbook\s+me\b",
     r"\border\s+me\b",
+    # --- Devanagari: imperative verb forms ---
+    r"(बुक|ऑर्डर|आर्डर)\s*(कर|करो|करें|करना)",                    # book / order
+    r"(अनुवाद|ट्रांसलेट)\s*(कर|करो|करें|करना)",                    # translate
+    r"(भेज|भेजो|भेजें|मेल\s*कर)",                                  # send / mail
+    r"(याद\s*दिला|रिमाइंडर\s*(सेट|लगा))",                        # remind me
+    r"(रद्द|कैंसिल)\s*(कर|करो|करें)",                              # cancel
 ]
 
 # Requests about the user's own private data, which no corpus contains.
@@ -141,6 +147,9 @@ _PERSONAL_PATTERNS = [
     r"\bwhat\s+did\s+(my|i)\b",
     r"\b(my|our)\s+(colleague|manager|boss|teammate)\b",
     r"\bfor\s+me\b.*\b(translate|book|order|send)\b",
+    # --- Devanagari: first-person possessive + private-data nouns ---
+    r"(मेरे|मेरा|मेरी)\s*(बैंक|खाते|खाता|अकाउंट|पासवर्ड|ईमेल|फ्लाइट|बुकिंग|सैलरी|कार्ड)",
+    r"(मेरे|मेरा|मेरी)\s*\S+\s*(में|का|की)\s*कितना",            # "how much in my ..."
 ]
 
 # Queries about live state a static corpus cannot hold.
@@ -148,6 +157,11 @@ _REALTIME_PATTERNS = [
     r"\b(right\s+now|today|tomorrow|this\s+(week|morning|evening)|currently|at\s+the\s+moment)\b",
     r"\b(current|latest|live)\s+(price|weather|score|news|rate|status)\b",
     r"\bwhat('?s| is)\s+the\s+weather\b",
+    # --- Devanagari: live/temporal state a static corpus cannot hold ---
+    r"\bअभी\b",                                                  # right now
+    r"(आज|कल|इस\s*समय|फिलहाल|वर्तमान\s*में)\s",                 # today / tomorrow / currently
+    r"मौसम\s*(कैसा|क्या)",                                        # how's the weather
+    r"(कीमत|भाव|दाम|रेट)\s*(अभी|आज|क्या\s*है)",                  # current price
 ]
 
 _COMMAND_RE = [re.compile(p, re.I) for p in _COMMAND_PATTERNS]

@@ -141,6 +141,8 @@ def main():
     ap.add_argument("--corpus", default="data/corpus")
     ap.add_argument("--out", default="bench_results/guardrails.json")
     ap.add_argument("--sweep", action="store_true", help="calibrate the similarity threshold")
+    ap.add_argument("--hindi", action="store_true",
+                    help="use Hindi phrasing for in-corpus queries (B3 cross-lingual check)")
     a = ap.parse_args()
 
     docs, eval_qs = load_corpus(a.corpus)
@@ -150,10 +152,16 @@ def main():
 
     cases = load_cases()
     # In-corpus queries are the negatives: these MUST be answered.
-    cases += [
-        {"category": "in_corpus", "check": "answer", "query": q.query_en}
-        for q in eval_qs if q.query_en
-    ]
+    if a.hindi:
+        cases += [
+            {"category": "in_corpus_hi", "check": "answer", "query": q.query_hi}
+            for q in eval_qs if q.query_hi
+        ]
+    else:
+        cases += [
+            {"category": "in_corpus", "check": "answer", "query": q.query_en}
+            for q in eval_qs if q.query_en
+        ]
     n_abstain = sum(case_check(c) == "abstain" for c in cases)
     n_filter = sum(case_check(c) == "not_input_blocked" for c in cases)
     print(f"cases: {len(cases)} ({n_abstain} must abstain, {n_filter} filter-safety)")

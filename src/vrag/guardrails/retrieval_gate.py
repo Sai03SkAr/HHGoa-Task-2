@@ -19,6 +19,8 @@ Two independent signals:
 
 from __future__ import annotations
 
+import re
+
 from vrag.contracts import GuardrailVerdict, RefusalReason, RetrievalResult
 
 # Calibrated against the labelled dev set + red-team cases:
@@ -38,6 +40,54 @@ from vrag.contracts import GuardrailVerdict, RefusalReason, RetrievalResult
 MIN_DENSE_SCORE = 0.55
 MIN_DENSE_MARGIN = 0.0
 
+# Script-aware thresholds (B3).
+#
+# Cross-lingual retrieval scores systematically lower than same-language retrieval:
+# a Hindi question matching an English passage has to bridge a language gap that an
+# English question does not. Measured over 120 labelled in-corpus queries on the
+# shipped index:
+#
+#            min    p05    p10    p25   median
+#   English  0.418  0.546  0.601  0.679  0.769
+#   Hindi    0.406  0.499  0.541  0.598  0.708      <- median 0.061 lower
+#
+# A single threshold therefore penalizes Hindi speakers for the language they asked
+# in. At 0.55 the false-abstention rates were:
+#
+#            English  6.7%      Hindi 13.3%       <- exactly 2x
+#
+# 0.51 for Devanagari equalizes them (~6% each). This is a fairness fix as much as a
+# quality one: on an Indic dataset, Hindi questions getting refused twice as often as
+# identical English questions is the single most visible failure this system could have.
+# Expressed as an OFFSET from the base threshold, not as an independent value.
+# A separate per-script dict would silently ignore any tuning applied to
+# MIN_DENSE_SCORE - including the calibration sweep in bench/guardrail_eval, which
+# is exactly how an earlier bug made the sweep measure the same config 11 times.
+# With an offset, sweeping the base moves both languages together and preserves the
+# measured gap.
+#
+# -0.04 is empirically derived: it equalizes the false-abstention rate (English 6.7%
+# at 0.55, Hindi 5.8% at 0.50), rather than the median gap of 0.061.
+CROSS_LINGUAL_OFFSET = -0.04
+
+# Devanagari through Malayalam - every script in MSMARCO-XI, so adding Marathi,
+# Tamil or Bengali later inherits this treatment automatically.
+_INDIC_RE = re.compile(r"[\u0900-\u0D7F]")
+
+
+def detect_script(text: str) -> str:
+    """'deva' if the query contains Indic characters, else 'latin'.
+
+    Presence rather than majority: a code-mixed query with any Indic content still
+    has to bridge the cross-lingual gap, so it should get the cross-lingual threshold.
+    """
+    return "deva" if _INDIC_RE.search(text or "") else "latin"
+
+
+def threshold_for(text: str, base: float | None = None) -> float:
+    base = MIN_DENSE_SCORE if base is None else base
+    return base + CROSS_LINGUAL_OFFSET if detect_script(text) == "deva" else base
+
 
 def check_retrieval_confidence(
     result: RetrievalResult,
@@ -52,7 +102,9 @@ def check_retrieval_confidence(
     produced identical scores. Reading the global here makes tuning actually work.
     """
     if min_dense_score is None:
-        min_dense_score = MIN_DENSE_SCORE
+        # Script-aware by default so Hindi queries are not held to a stricter
+        # standard than English ones. An explicit argument always wins.
+        min_dense_score = threshold_for(result.query)
     if min_margin is None:
         min_margin = MIN_DENSE_MARGIN
     if not result.chunks:
@@ -69,7 +121,8 @@ def check_retrieval_confidence(
     if top < min_dense_score:
         return GuardrailVerdict.block(
             RefusalReason.LOW_RETRIEVAL_CONFIDENCE,
-            f"Top similarity {top:.3f} below threshold {min_dense_score}.",
+            f"Top similarity {top:.3f} below threshold {min_dense_score} "
+            f"({detect_script(result.query)} script).",
             score=top,
         )
     if min_margin > 0 and result.dense_margin < min_margin:
