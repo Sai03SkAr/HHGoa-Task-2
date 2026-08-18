@@ -150,29 +150,24 @@ after benchmarking cross-lingual quality (D-003).
 
 ## 6. What is left
 
-Work is divided across three people. Each file is self-contained and detailed:
+Three **independent** technical tracks. Each person owns a disjoint set of files and has
+their own API key, so nobody blocks anybody and pushes never conflict.
+File map: [OWNERSHIP.md](OWNERSHIP.md)
 
-| File | Owns | Critical path item |
-|---|---|---|
-| [PERSON_A.md](PERSON_A.md) | Voice, deployment, demo video | **Get API keys** — blocks everyone |
-| [PERSON_B.md](PERSON_B.md) | Retrieval quality, guardrail accuracy | Out-of-corpus abstention (70% → 90%) |
-| [PERSON_C.md](PERSON_C.md) | Generation, harness, submission | **Wire up a real LLM** — never yet run |
+| File | Scope | Own key | First task |
+|---|---|---|---|
+| [PERSON_A.md](PERSON_A.md) | STT, frontend, deployment | ElevenLabs + Sarvam | Make STT actually work (never run live) |
+| [PERSON_B.md](PERSON_B.md) | Chunking, index, guardrails | **none — fully offline** | Out-of-corpus abstention (70% → 90%) |
+| [PERSON_C.md](PERSON_C.md) | LLM, harness, API, answer quality | Groq | Wire up a real LLM (never run) |
 
-### Blocked on API keys (Person A, task A0)
-| Task | Needs |
-|---|---|
-| Verify STT works at all | `ELEVENLABS_API_KEY` / `SARVAM_API_KEY` |
-| STT head-to-head WER benchmark | both STT keys |
-| Real LLM generation + TTFT | `GROQ_API_KEY` |
-| True end-to-end latency | all of the above |
-
-Everything else runs without keys — mocks stand in for STT and the LLM.
+Non-technical requirements (videos, posts, form): [SUBMISSION.md](SUBMISSION.md)
 
 ### Top 3 by value
-1. **Out-of-corpus abstention** (B1) — 70% is the weakest measured result, and
+1. **Out-of-corpus abstention** (B2) — 70% is the weakest measured result, and
    requirement #6 is explicitly what the brief asks us to *show*.
-2. **Real LLM generation** (C1) — no real model has ever run in this pipeline.
-3. **Deployment** (A5) — a live link is a submission requirement.
+2. **Real LLM generation** (C1) — no real model has ever run in this pipeline; all 200
+   benchmark answers came from the extractive path or mocks.
+3. **STT verification** (A1) — both providers are written from docs and never run live.
 
 ## 7. Known limitations
 

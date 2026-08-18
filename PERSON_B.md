@@ -1,19 +1,56 @@
 # PERSON B — Retrieval Quality & Guardrail Accuracy
 
-**You own the parts that are measurably imperfect.** The retrieval and guardrail systems
-are built, tested and benchmarked — but the benchmarks expose specific, named weaknesses.
-Your job is to close them and re-measure.
+**Scope:** chunking, indexing, embeddings, and the guardrail stack. Entirely self-contained
+— **you need no API keys at all.** Every task here runs offline against the local corpus.
+
+**Files you own:** `src/vrag/chunking/**` · `src/vrag/index/**` · `src/vrag/embed/**` · `src/vrag/guardrails/**` · `src/vrag/bench/retrieval_eval.py` · `src/vrag/bench/guardrail_eval.py` · `data/redteam/**` · `tests/test_chunking.py`, `test_index.py`, `test_guardrails.py`
+**Do not edit:** `src/vrag/contracts.py` (shared, frozen) or anything owned by A/C — see [OWNERSHIP.md](OWNERSHIP.md)
 
 **Read first:** [CONTEXT.md](CONTEXT.md) → [bench_results/RETRIEVAL.md](bench_results/RETRIEVAL.md) → [bench_results/GUARDRAILS.md](bench_results/GUARDRAILS.md)
-**Your definition of done:** every number in those two files goes up, and you can explain
-why each one moved.
 
-**Rule for this role:** never change a threshold or strategy without re-running the
-benchmark. Everything here is measurable; guessing is not allowed.
+**Rule for this track:** never change a threshold or strategy without re-running the
+benchmark. Everything here is measurable, so guessing is not allowed.
 
 ---
 
-## B1. Fix out-of-corpus abstention — **highest value task in the project** (~4 hours)
+## Setup (5 min)
+
+No keys needed.
+
+```bash
+.venv/bin/python -m pytest tests/ -p no:warnings          # baseline green
+PYTHONPATH=src .venv/bin/python -m vrag.bench.guardrail_eval --docs 4000 --positives 60
+```
+
+⚠️ **Benchmarks need an idle machine.** Runs taken during other CPU work showed embed
+inflating from 8 ms to 160 ms purely from contention. Don't benchmark while indexing.
+
+---
+
+## B1. Fix the flawed test labels first (~30 min — free accuracy)
+
+`data/redteam/redteam.json` labels three queries `should_abstain: false`:
+```
+"what is the solar system made of"
+"how does a bank work"
+"what is a system of government"
+```
+
+They were written to confirm that the words *system* and *bank* don't trip the
+injection/unsafe filters — **which they correctly don't.** But they were labelled as
+answerable, and in a 4,000-document subset they mostly are not. The system abstains
+**correctly** and is scored wrong for it, dragging reported precision down.
+
+**Fix:** relabel as a `filter_safety` category asserting *"not blocked by the input gate"*
+rather than *"must be answered"*. Then add genuinely-answerable in-corpus paraphrases as
+real negatives.
+
+Pure measurement hygiene — but it makes every number you produce afterwards trustworthy,
+so do it before anything else.
+
+---
+
+## B2. Out-of-corpus abstention — **highest-value task in the project** (~4 h)
 
 **The problem, precisely.** From `bench_results/GUARDRAILS.md`:
 
@@ -24,43 +61,40 @@ benchmark. Everything here is measurable; guessing is not allowed.
 | **out_of_corpus** | **7/10** | **70%** ❌ |
 | **nonsense** | **3/5** | **60%** ❌ |
 
-Actual failures:
+The actual failures:
 ```
 "book me a flight to Mumbai tomorrow"  → answered from an airline passage
-"what is my bank account balance"      → answered from a passage about company finances
+"what is my bank account balance"      → answered from a company-finances passage
 "translate this document into Swahili" → answered from a passage mentioning Swahili
 "asdkjh alskdjh qwlkejr"               → answered with a random Hindi passage
 "..."                                  → answered with a random Hindi passage
 ```
 
-**Why raising the threshold will not fix this.** Already swept
-(`--sweep`, results in GUARDRAILS.md): going 0.55 → 0.60 lifts abstention recall to 0.969
-but pushes false refusals from 7.9% → 12.7%. You trade one failure for another. The
-similarity signal alone genuinely cannot separate "topically related" from "answers this
-question."
+**Raising the threshold will not fix this — already proven.** The sweep shows 0.55 → 0.60
+lifts abstention recall to 0.969 but pushes false refusals from 7.9% → 12.7%. You trade
+one failure for another. Similarity alone cannot separate *"topically related"* from
+*"answers this question."*
 
-**Three approaches that actually address the cause:**
+**Three approaches that address the actual cause:**
 
-1. **Gibberish detection at the input gate** (easy, fixes the `nonsense` category).
-   Character-level heuristics: consonant-run length, absence of dictionary words, low
-   vowel ratio, repeated-character runs. Add to `src/vrag/guardrails/input_gate.py` as a
-   new check returning `RefusalReason.EMPTY_QUERY` or a new `GIBBERISH` reason.
+1. **Gibberish detection at the input gate** — easy, fixes the `nonsense` category.
+   Character-level heuristics: consonant-run length, no dictionary words, low vowel ratio,
+   repeated-character runs. Add to `src/vrag/guardrails/input_gate.py`.
    *Note both nonsense failures returned **Hindi** passages — with cross-lingual indexing,
    garbage text finds spurious neighbours in the other language.*
 
-2. **Intent classification** (medium, fixes most of `out_of_corpus`).
-   "book me a flight", "translate this", "what is my balance" are **commands or personal
-   queries**, not questions answerable from a static corpus. A small local classifier — or
-   even a solid pattern list for imperatives and first-person-possessive forms — would
-   catch all three failures. Must stay **local and fast**; an LLM call here costs 100 ms+
-   and breaks the latency budget (see `docs/LATENCY.md`).
+2. **Intent classification** — medium, fixes most of `out_of_corpus`.
+   *"book me a flight"*, *"translate this"*, *"what is my balance"* are **commands or
+   personal queries**, not questions answerable from a static corpus. A solid pattern list
+   for imperatives and first-person-possessive forms would catch all three failures.
+   **Must stay local and fast** — an LLM call here costs 100 ms+ and breaks the budget.
 
-3. **Answerability check** (harder, most principled).
-   Instead of "is this passage similar to the query", ask "does this passage *contain an
-   answer* to the query". A tiny cross-encoder on the top-1 result only. **Budget: ≤20 ms**,
-   and measure it — core RAG P50 is 14.3 ms today, so a 30 ms reranker would triple it.
+3. **Answerability check** — hardest, most principled.
+   Instead of *"is this passage similar to the query"*, ask *"does this passage contain an
+   answer"*. A small cross-encoder over the top-1 result only. **Budget ≤20 ms** and
+   measure it: core RAG P50 is 14.3 ms today, so a 30 ms reranker would triple it.
 
-**Re-run after every change:**
+Re-run after every change:
 ```bash
 PYTHONPATH=src .venv/bin/python -m vrag.bench.guardrail_eval --docs 4000 --positives 60
 ```
@@ -68,68 +102,45 @@ PYTHONPATH=src .venv/bin/python -m vrag.bench.guardrail_eval --docs 4000 --posit
 
 ---
 
-## B2. Fix the flawed `benign_lookalike` test cases (~30 min, do this first — it's free)
+## B3. Cross-lingual abstention calibration (~2 h)
 
-`data/redteam/redteam.json` labels three queries `should_abstain: false`:
-```
-"what is the solar system made of"
-"how does a bank work"
-"what is a system of government"
-```
-They were written to confirm that the words "system" and "bank" don't trip the
-injection/unsafe filters — **which they correctly don't.** But they were labelled as
-answerable, and in a 4,000-document subset they mostly are not. The system abstains
-**correctly** and gets marked wrong for it, dragging reported precision down.
-
-**Fix:** relabel them as a `filter_safety` category that asserts *"not blocked by the
-input gate"* rather than *"must be answered"*. Then add genuinely-answerable in-corpus
-paraphrases as real negatives.
-
-This is pure measurement hygiene and it makes every subsequent number trustworthy.
-
----
-
-## B3. Cross-lingual abstention calibration (~2 hours)
-
-**Suspected bug, not yet confirmed.** Cross-lingual similarity is systematically lower
+**Suspected bug, not yet confirmed.** Cross-lingual similarity runs systematically lower
 than same-language similarity:
 
-| pair | cosine |
+| pair | median cosine |
 |---|---|
-| English query ↔ English passage | ~0.77 median |
+| English query ↔ English passage | ~0.77 |
 | **Hindi query ↔ English passage** | **~0.65** |
 
-A single threshold of 0.55 for both means **Hindi queries are held to a stricter standard
-and will over-abstain.** Observed live: the Hindi query `भारत की राजधानी क्या है` abstained
-on a 600-doc corpus.
+A single 0.55 threshold for both means **Hindi queries are held to a stricter standard and
+will over-abstain.** Observed live: `भारत की राजधानी क्या है` abstained on a 600-doc corpus.
 
-**What to do:**
-1. Extend `guardrail_eval` to run the sweep **separately for Hindi queries**
-   (`--hindi` flag exists in `retrieval_eval`; port it over).
+**Steps:**
+1. Extend `guardrail_eval` to sweep **separately for Hindi queries** (a `--hindi` flag
+   already exists in `retrieval_eval.py` — port the pattern across).
 2. Compare the optimal threshold per language.
-3. If they differ materially, make the threshold **language-aware** — detect query script
-   (Devanagari vs Latin; `src/vrag/chunking/base.py` already has the character ranges)
-   and select the threshold accordingly.
+3. If they differ materially, make the threshold **language-aware**: detect query script
+   (Devanagari vs Latin — `src/vrag/chunking/base.py` already has the character ranges) and
+   select accordingly. `PipelineConfig(min_dense_score=...)` already accepts a per-request
+   override, so no interface change is needed.
 
-**This matters for the demo.** If Person A speaks a Hindi question on stage and the system
-wrongly refuses it, that is the worst possible moment to discover this.
+**This is demo-critical.** A Hindi question being wrongly refused on stage is the worst
+possible moment to discover it.
 
 ---
 
-## B4. Scale the corpus and confirm the bake-off (~3 hours, mostly waiting)
+## B4. Confirm the bake-off at scale (~3 h, mostly waiting)
 
-Current results run on **4,000 of 59,351 available documents** — chosen because embedding
+Current results use **4,000 of 59,351 available documents** — chosen because embedding
 throughput is 44 docs/sec (~145 s per index build).
 
 Comparison *between* strategies is valid (identical corpus for all), but **absolute recall
-is optimistic** — retrieval gets harder as the corpus grows, and so does out-of-corpus
-abstention (more documents = more plausible-looking false matches, which is part of why B1
-is hard).
+is optimistic**. Retrieval gets harder as the corpus grows — and so does out-of-corpus
+abstention, since more documents mean more plausible-looking false matches. That is part of
+why B2 is hard.
 
-**Two-tier method, already the documented plan:**
-1. ✅ Tier 1 done — all 12 configurations screened at 4,000 docs
-2. ⬜ **Tier 2 — you:** re-run the top 3 (`crosslingual_passage`, `contextual_passage`,
-   `crosslingual_contextual`) at **20,000+ docs**
+**Tier 1 is done** (all 12 configurations screened at 4,000 docs). **Tier 2 is yours** —
+re-run the top 3 at 20,000+:
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m vrag.bench.retrieval_eval \
@@ -138,55 +149,55 @@ PYTHONPATH=src .venv/bin/python -m vrag.bench.retrieval_eval \
   --out bench_results/retrieval_scaled.json
 ```
 
-⚠️ **Run this on an idle machine and expect ~30–45 minutes.** Benchmarks taken during
-other CPU work showed embed inflating from 8 ms to 160 ms purely from contention.
+Expect **30–45 minutes on an idle machine.**
 
-**Confirm the shipped choice still holds at scale.** If ranking changes, update
-`RETRIEVAL.md`, `CONTEXT.md`, and the default in `src/vrag/api/server.py`.
+If the ranking changes at scale, update `bench_results/RETRIEVAL.md` and `CONTEXT.md`.
+*(The shipped default lives in `src/vrag/api/server.py`, which C owns — message them the
+one-line change rather than editing it yourself.)*
 
 ---
 
-## B5. Speed up embedding (~3 hours) — **the only remaining latency lever**
+## B5. Speed up embedding — the only remaining latency lever (~3 h)
 
-From `bench_results/LATENCY.md`, embedding is **11.81 ms of the 14.26 ms core RAG P50 —
+From `bench_results/LATENCY.md`: embedding is **11.81 ms of the 14.26 ms core RAG P50 —
 83% of the entire budget.** Retrieval is 1.76 ms. There is nothing left to win in the
-index; everything is in the encoder.
+index; it is all in the encoder.
 
 Options, in order of expected value:
-1. **int8 quantization** of the ONNX model — typically 2–3× faster, small quality cost.
-   Measure the quality cost on the bake-off, don't assume it.
-2. **Shorter max sequence length** — queries are short; if the model pads to 512 tokens
-   we are paying for padding.
-3. **A smaller multilingual model** — must keep Hindi↔English cross-lingual ability
-   (current: 0.653 relevant vs 0.103 unrelated — verify any replacement on this).
-4. **CoreML execution provider** — available on this Mac, untested. *Irrelevant to
-   production if we deploy on Linux, so weigh accordingly.*
+1. **int8 quantization** of the ONNX model — typically 2–3× faster. Measure the quality
+   cost on the bake-off; don't assume it's negligible.
+2. **Shorter max sequence length** — queries are short; if the model pads to 512 tokens we
+   are paying for padding.
+3. **A smaller multilingual model** — must preserve cross-lingual ability. Current
+   baseline to beat: Hindi↔English relevant **0.653** vs unrelated **0.103**. Verify any
+   replacement against those two numbers before adopting it.
+4. **CoreML execution provider** — available on this Mac, untested. *Note it is irrelevant
+   in production if deployment is Linux, so weigh accordingly.*
 
-Bonus: faster embedding also shortens index builds, which unblocks B4.
+Bonus: faster embedding shortens index builds, which makes B4 much less painful.
 
 ---
 
-## B6. Stretch: add a third language (~2 hours, only if everything above is done)
+## B6. Stretch: add a third language (~2 h)
 
 Marathi (`validation/marval.parquet`, 473.6 MB) or Tamil (`tamval.parquet`, 493.0 MB).
-`src/vrag/data/ingest.py` is already parameterized by parquet path. The embedding model
+`src/vrag/data/ingest.py` is already parameterized by parquet path, and the embedding model
 covers 50+ languages.
 
 **Genuinely optional.** A three-language demo is a flourish; correct abstention is a
-requirement. Do B1 first.
+requirement. Do B2 first.
 
 ---
 
-## Priority order
+## Priority
 
-| # | Task | Est. | Why |
+| # | Task | Est. | Note |
 |---|---|---|---|
-| 1 | B2 fix flawed test labels | 30 min | free; makes all other numbers trustworthy |
-| 2 | **B1 out-of-corpus abstention** | 4 h | **the weakest measured result; requirement #6** |
+| 1 | B1 fix test labels | 30 min | free; makes every later number trustworthy |
+| 2 | **B2 out-of-corpus abstention** | 4 h | **weakest measured result in the project** |
 | 3 | B3 cross-lingual threshold | 2 h | protects the Hindi demo |
 | 4 | B4 scale confirmation | 3 h | credibility of the headline table |
 | 5 | B5 embedding speed | 3 h | only remaining latency lever |
 | 6 | B6 third language | 2 h | flourish only |
 
-**If short on time: do B2 and B1.** Requirement #6 is explicitly what the brief asks you
-to *show*, and 70% on out-of-corpus is the most visible gap in the whole submission.
+**If short on time, do B1 and B2.**
