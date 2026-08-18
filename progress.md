@@ -150,27 +150,29 @@ after benchmarking cross-lingual quality (D-003).
 
 ## 6. What is left
 
-### Blocked on you (API keys)
+Work is divided across three people. Each file is self-contained and detailed:
+
+| File | Owns | Critical path item |
+|---|---|---|
+| [PERSON_A.md](PERSON_A.md) | Voice, deployment, demo video | **Get API keys** — blocks everyone |
+| [PERSON_B.md](PERSON_B.md) | Retrieval quality, guardrail accuracy | Out-of-corpus abstention (70% → 90%) |
+| [PERSON_C.md](PERSON_C.md) | Generation, harness, submission | **Wire up a real LLM** — never yet run |
+
+### Blocked on API keys (Person A, task A0)
 | Task | Needs |
 |---|---|
-| Real-LLM latency numbers | `GROQ_API_KEY` (free tier fine) |
-| STT head-to-head benchmark | `ELEVENLABS_API_KEY` and/or `SARVAM_API_KEY` |
-| True end-to-end voice demo | STT key |
+| Verify STT works at all | `ELEVENLABS_API_KEY` / `SARVAM_API_KEY` |
+| STT head-to-head WER benchmark | both STT keys |
+| Real LLM generation + TTFT | `GROQ_API_KEY` |
+| True end-to-end latency | all of the above |
 
-Put them in `.env` (copy `.env.example`). **Everything else runs without keys** —
-mocks stand in for both STT and the LLM, so the full pipeline is testable offline.
+Everything else runs without keys — mocks stand in for STT and the LLM.
 
-### Not blocked
-| Task | Status |
-|---|---|
-| Finish 9-strategy bake-off | running |
-| Calibrate abstention threshold (`--sweep`) | queued |
-| FastAPI server + `/ask`, `/voice` endpoints | to do |
-| Web UI with mic capture + latency HUD | to do |
-| Deployment (persistent VM, **not** serverless) | to do |
-| Videos + 18 social posts (#RAGInGoa) | to do |
-
----
+### Top 3 by value
+1. **Out-of-corpus abstention** (B1) — 70% is the weakest measured result, and
+   requirement #6 is explicitly what the brief asks us to *show*.
+2. **Real LLM generation** (C1) — no real model has ever run in this pipeline.
+3. **Deployment** (A5) — a live link is a submission requirement.
 
 ## 7. Known limitations
 
