@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import urllib.error
 import urllib.request
 import uuid
 
@@ -39,9 +40,9 @@ def _multipart(fields: dict[str, str], file_field: str, filename: str, data: byt
 class ElevenLabsSTT:
     name = "elevenlabs"
 
-    def __init__(self, api_key: str | None = None, model: str = DEFAULT_MODEL, timeout_s: float = 15.0):
+    def __init__(self, api_key: str | None = None, model: str | None = None, timeout_s: float = 15.0):
         self.api_key = api_key or os.getenv("ELEVENLABS_API_KEY", "")
-        self.model = model
+        self.model = model or os.getenv("ELEVENLABS_STT_MODEL", DEFAULT_MODEL)
         self.timeout_s = timeout_s
 
     @property
@@ -61,12 +62,19 @@ class ElevenLabsSTT:
             STT_URL, data=body, headers={"xi-api-key": self.api_key, "Content-Type": content_type}
         )
         t0 = time.perf_counter()
-        with urllib.request.urlopen(req, timeout=self.timeout_s) as r:
-            payload = json.loads(r.read())
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as r:
+                payload = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"ElevenLabs STT HTTP {e.code}: {detail}") from e
         t1 = time.perf_counter()
 
         text = (payload.get("text") or "").strip()
         # Scribe returns per-word logprobs; average them into one confidence.
+        # UNVERIFIED heuristic (PERSON_A.md A1): the `+ 1.0` assumes logprobs sit
+        # in roughly [-1, 0]. Confirm against real clear vs. mumbled audio before
+        # trusting MIN_TRANSCRIPT_CONFIDENCE gating on this value.
         words = payload.get("words") or []
         confs = [w.get("logprob") for w in words if isinstance(w.get("logprob"), (int, float))]
         confidence = 0.99 if not confs else max(0.0, min(1.0, sum(confs) / len(confs) + 1.0))
