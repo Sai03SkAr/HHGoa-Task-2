@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from vrag.bench.metrics import summarize_latencies
-from vrag.chunking.strategies import ContextualChunking, PassageNativeChunking
+from vrag.chunking.strategies import CrossLingualChunking, PassageNativeChunking
 from vrag.data.ingest import load_corpus
 from vrag.embed.encoder import get_encoder
 from vrag.harness.orchestrator import PipelineConfig, RAGHarness
@@ -31,10 +31,12 @@ STAGES = [
 ]
 
 
-def build_harness(docs, encoder, strategy_name="contextual_passage", use_real_llm=False):
+def build_harness(docs, encoder, strategy_name="crosslingual_passage", use_real_llm=False):
+    # Shipped default, chosen by the bake-off: best Hindi retrieval (nDCG 0.482)
+    # and within 1% of the best English score. See bench_results/RETRIEVAL.md.
     strategy = (
-        ContextualChunking(PassageNativeChunking())
-        if strategy_name == "contextual_passage"
+        CrossLingualChunking(PassageNativeChunking())
+        if strategy_name == "crosslingual_passage"
         else PassageNativeChunking()
     )
     chunks = strategy.chunk_corpus(docs)

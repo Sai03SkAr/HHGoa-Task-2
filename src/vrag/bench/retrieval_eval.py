@@ -46,6 +46,19 @@ def build_strategies(encoder) -> dict[str, ChunkingStrategy]:
         "contextual_passage": ContextualChunking(PassageNativeChunking()),
         "contextual_sentwin": ContextualChunking(SentenceWindowChunking(window=2)),
         "crosslingual_passage": CrossLingualChunking(PassageNativeChunking()),
+        # The bake-off winners optimize different languages: contextual wins
+        # English, cross-lingual wins Hindi. Because both are decorators, the
+        # combination is a composition rather than a tenth implementation.
+        "contextual_crosslingual": ContextualChunking(
+            CrossLingualChunking(PassageNativeChunking())
+        ),
+        # Decorator ORDER matters. Outer-contextual computes one English header
+        # and prepends it to the Hindi text too, diluting the Hindi embedding.
+        # Outer-crosslingual applies contextual to each language's own document,
+        # so each chunk gets a header in its own language.
+        "crosslingual_contextual": CrossLingualChunking(
+            ContextualChunking(PassageNativeChunking())
+        ),
     }
 
 

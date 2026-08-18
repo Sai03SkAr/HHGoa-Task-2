@@ -21,17 +21,40 @@ from __future__ import annotations
 
 from vrag.contracts import GuardrailVerdict, RefusalReason, RetrievalResult
 
-# Calibrated on the labelled dev set; see bench/guardrails and
-# `python -m vrag.bench.guardrail_eval --sweep`.
-MIN_DENSE_SCORE = 0.45
+# Calibrated against the labelled dev set + red-team cases:
+#   `python -m vrag.bench.guardrail_eval --sweep`
+#
+#   thr    abstention-recall   precision      F1     false-abstain
+#   0.45         0.656           0.955       0.778       1.6%
+#   0.55         0.844           0.844       0.844       7.9%   <- shipped
+#   0.60         0.969           0.795       0.873      12.7%   (best F1)
+#   0.70         0.969           0.585       0.729      34.9%
+#
+# 0.60 maximizes F1, but refuses roughly 1 in 8 legitimate questions. 0.55 gives up
+# 3.3% F1 to cut false refusals by 38%, which is the better product trade: wrongly
+# refusing a good question is more visible and more damaging than occasionally
+# answering a marginal one, and unsafe/injection inputs are caught by the input gate
+# regardless of this value.
+MIN_DENSE_SCORE = 0.55
 MIN_DENSE_MARGIN = 0.0
 
 
 def check_retrieval_confidence(
     result: RetrievalResult,
-    min_dense_score: float = MIN_DENSE_SCORE,
-    min_margin: float = MIN_DENSE_MARGIN,
+    min_dense_score: float | None = None,
+    min_margin: float | None = None,
 ) -> GuardrailVerdict:
+    """Thresholds resolve at CALL time, not definition time.
+
+    Binding them as default arguments (`min_dense_score=MIN_DENSE_SCORE`) captures
+    the value once when the module is imported, so the calibration sweep's
+    reassignment of the module global silently had no effect and every threshold
+    produced identical scores. Reading the global here makes tuning actually work.
+    """
+    if min_dense_score is None:
+        min_dense_score = MIN_DENSE_SCORE
+    if min_margin is None:
+        min_margin = MIN_DENSE_MARGIN
     if not result.chunks:
         return GuardrailVerdict.block(
             RefusalReason.LOW_RETRIEVAL_CONFIDENCE, "No chunks retrieved.", score=0.0

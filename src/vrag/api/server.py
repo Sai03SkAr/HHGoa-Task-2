@@ -26,7 +26,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 from vrag.bench.metrics import summarize_latencies
-from vrag.chunking.strategies import ContextualChunking, PassageNativeChunking
+from vrag.chunking.strategies import CrossLingualChunking, PassageNativeChunking
 from vrag.data.ingest import load_corpus
 from vrag.embed.encoder import get_encoder
 from vrag.harness.orchestrator import PipelineConfig, RAGHarness
@@ -64,7 +64,7 @@ def build_state(max_docs: int | None = None) -> None:
     if hasattr(encoder, "warmup"):
         encoder.warmup()  # pay the model-load cost before the first user query
 
-    chunks = ContextualChunking(PassageNativeChunking()).chunk_corpus(docs)
+    chunks = CrossLingualChunking(PassageNativeChunking()).chunk_corpus(docs)
     retriever = HybridRetriever.build(chunks, encoder)
 
     generators = []

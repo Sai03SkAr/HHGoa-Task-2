@@ -10,7 +10,7 @@ os.environ["SKIP_INDEX_BUILD"] = "1"
 from vrag.api import server  # noqa: E402
 from vrag.contracts import Chunk  # noqa: E402
 from vrag.embed.encoder import HashingEncoder  # noqa: E402
-from vrag.harness.orchestrator import RAGHarness  # noqa: E402
+from vrag.harness.orchestrator import PipelineConfig, RAGHarness  # noqa: E402
 from vrag.index.hybrid import HybridRetriever  # noqa: E402
 from vrag.llm.groq import MockGenerator  # noqa: E402
 from vrag.stt.base import MockSTT  # noqa: E402
@@ -27,7 +27,12 @@ def _state():
     chunks = [Chunk(chunk_id=i, text=t, doc_id=i) for i, t in CORPUS]
     enc = HashingEncoder(dim=128)
     server.STATE.update({
-        "harness": RAGHarness(HybridRetriever.build(chunks, enc), enc, generators=[MockGenerator()]),
+        # HashingEncoder's similarity scale differs from the production model's,
+        # so pin the abstention threshold rather than inheriting production tuning.
+        "harness": RAGHarness(
+            HybridRetriever.build(chunks, enc), enc, generators=[MockGenerator()],
+            config=PipelineConfig(min_dense_score=0.05),
+        ),
         "stt": MockSTT(text="what is a corporation"),
         "ready": True, "docs": len(CORPUS), "chunks": len(chunks),
         "llm": "mock", "stt_name": "mock", "build_s": 0.1,

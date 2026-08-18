@@ -22,7 +22,7 @@ def harness():
     chunks = [Chunk(chunk_id=i, text=t, doc_id=i, strategy="test") for i, t in CORPUS]
     enc = HashingEncoder(dim=128)
     retr = HybridRetriever.build(chunks, enc)
-    return RAGHarness(retr, enc, generators=[MockGenerator()], config=PipelineConfig(enable_grounding_check=True))
+    return RAGHarness(retr, enc, generators=[MockGenerator()], config=PipelineConfig(enable_grounding_check=True, min_dense_score=0.05))
 
 
 class TestHappyPath:
@@ -82,7 +82,7 @@ class TestGuardrailIntegration:
         enc = HashingEncoder(128)
         liar = MockGenerator(canned="The moon is made of cheese and weighs 9999 kilograms.")
         h = RAGHarness(HybridRetriever.build(chunks, enc), enc, generators=[liar],
-                       config=PipelineConfig(enable_extractive_fast_path=False))
+                       config=PipelineConfig(enable_extractive_fast_path=False, min_dense_score=0.05))
         r = h.answer("what is a corporation")
         assert r.abstained and r.refusal_reason == RefusalReason.UNGROUNDED_GENERATION
 
@@ -91,7 +91,7 @@ class TestGuardrailIntegration:
         enc = HashingEncoder(128)
         h = RAGHarness(HybridRetriever.build(chunks, enc), enc,
                        generators=[MockGenerator(canned="INSUFFICIENT_CONTEXT")],
-                       config=PipelineConfig(enable_extractive_fast_path=False))
+                       config=PipelineConfig(enable_extractive_fast_path=False, min_dense_score=0.05))
         assert h.answer("what is a corporation").abstained
 
 
@@ -102,7 +102,7 @@ class TestResilience:
         h = RAGHarness(
             HybridRetriever.build(chunks, enc), enc,
             generators=[MockGenerator(fail=True), MockGenerator()],
-            config=PipelineConfig(enable_extractive_fast_path=False),
+            config=PipelineConfig(enable_extractive_fast_path=False, min_dense_score=0.05),
         )
         r = h.answer("what is a corporation")
         assert not r.abstained
@@ -115,7 +115,7 @@ class TestResilience:
         h = RAGHarness(
             HybridRetriever.build(chunks, enc), enc,
             generators=[MockGenerator(fail=True), MockGenerator(fail=True)],
-            config=PipelineConfig(enable_extractive_fast_path=False),
+            config=PipelineConfig(enable_extractive_fast_path=False, min_dense_score=0.05),
         )
         r = h.answer("what is a corporation")
         assert not r.abstained and r.answer
@@ -162,7 +162,7 @@ class TestCache:
         chunks = [Chunk(chunk_id=i, text=t) for i, t in CORPUS]
         enc = HashingEncoder(128)
         h = RAGHarness(HybridRetriever.build(chunks, enc), enc, generators=[MockGenerator()],
-                       config=PipelineConfig(enable_cache=False))
+                       config=PipelineConfig(enable_cache=False, min_dense_score=0.05))
         h.answer("what is a corporation")
         assert not h.answer("what is a corporation").path.startswith("cached")
 
@@ -190,3 +190,31 @@ class TestVoicePath:
         r = harness.answer_audio(b"x", MockSTT(text="mmm hmm", confidence=0.2))
         assert r.refusal_reason == RefusalReason.TRANSCRIPT_UNCLEAR
         assert "repeat" in r.answer.lower()
+
+
+class TestCacheIsolationAcrossConfigChanges:
+    """Regression: the cache is keyed on query text only, so it will happily serve a
+    verdict produced under different guardrail settings. Benchmarks that sweep
+    thresholds must clear it, or every run reports run 1's numbers."""
+
+    def _harness(self):
+        chunks = [Chunk(chunk_id=i, text=t) for i, t in CORPUS]
+        enc = HashingEncoder(128)
+        return RAGHarness(HybridRetriever.build(chunks, enc), enc, generators=[MockGenerator()],
+                          config=PipelineConfig(min_dense_score=0.05))
+
+    def test_clearing_cache_restores_fresh_evaluation(self):
+        h = self._harness()
+        r1 = h.answer("what is a corporation")
+        assert not r1.path.startswith("cached")
+        assert h.answer("what is a corporation").path.startswith("cached")
+        h.cache.clear()
+        assert not h.answer("what is a corporation").path.startswith("cached")
+
+    def test_disabled_cache_never_serves_stale_verdicts(self):
+        chunks = [Chunk(chunk_id=i, text=t) for i, t in CORPUS]
+        enc = HashingEncoder(128)
+        h = RAGHarness(HybridRetriever.build(chunks, enc), enc, generators=[MockGenerator()],
+                       config=PipelineConfig(enable_cache=False, min_dense_score=0.05))
+        for _ in range(3):
+            assert not h.answer("what is a corporation").path.startswith("cached")

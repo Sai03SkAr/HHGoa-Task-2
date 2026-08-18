@@ -36,10 +36,10 @@ PYTHONPATH=src .venv/bin/python -m vrag.bench.guardrail_eval --sweep
 |---|---|---|---|
 | 1 | Speech-to-text | 🟡 code done, unverified | Both providers implemented; **needs an API key to prove** |
 | 2 | Chunking (vast) | 🟢 done, running | 9 strategies + labelled bake-off |
-| 3 | < 200ms | 🟢 met on core clock | retrieval p50 **10.9ms**; core RAG p50 **0.65ms** (mock LLM) |
-| 4 | P50/P70/P100 | 🟢 harness done | per-stage, cold+warm |
-| 5 | Harness | 🟢 done | 25 orchestrator tests incl. failure injection |
-| 6 | Guardrails | 🟢 done, calibrating | 4 layers, 36-case red-team set |
+| 3 | < 200ms | 🟢 **PASS incl. P100** | core RAG P50 **14.3ms** / P70 16.7 / **P100 172.6ms** |
+| 4 | P50/P70/P100 | 🟢 done | per-stage, cold+warm, 200 queries — [bench_results/LATENCY.md](bench_results/LATENCY.md) |
+| 5 | Harness | 🟢 done | 27 orchestrator tests incl. failure injection |
+| 6 | Guardrails | 🟢 done, calibrated | F1 **0.844**, injection/unsafe **100%** — [bench_results/GUARDRAILS.md](bench_results/GUARDRAILS.md) |
 
 Legend: 🟢 done · 🟡 partial/blocked · 🔴 not started
 
@@ -81,16 +81,36 @@ Legend: 🟢 done · 🟡 partial/blocked · 🔴 not started
 | Warm single encode | **~8 ms** |
 | Bulk throughput (parallel=8) | **44 docs/sec** (20/sec single-process) |
 
-### Retrieval (4,000-doc corpus, 200 queries) — partial, run in progress
-| Strategy | lang | R@5 | MRR@10 | nDCG@10 | p50 ms |
-|---|---|---|---|---|---|
-| passage_native | en | 0.811 | 0.535 | 0.634 | 10.9 |
-| passage_native | **hi** | **0.477** | 0.307 | 0.383 | 10.8 |
-| fixed_256_64 | en | 0.811 | 0.533 | 0.632 | 10.3 |
-| fixed_128_32 | en | 0.809 | 0.534 | 0.634 | 10.0 |
+### Retrieval bake-off — COMPLETE (4,000 docs · 200 queries · 9 strategies)
+Full table and analysis: [bench_results/RETRIEVAL.md](bench_results/RETRIEVAL.md)
 
-**Cross-lingual works:** Hindi queries retrieve English passages at R@5 = 0.477,
-versus 0.000 with a non-semantic encoder. The multilingual embedding is doing real work.
+**English — winner: `contextual_passage`**
+| strategy | R@5 | MRR@10 | nDCG@10 | chunks |
+|---|---|---|---|---|
+| **contextual_passage** | **0.841** | **0.551** | **0.643** | 4,000 |
+| crosslingual_passage | 0.821 | 0.541 | 0.639 | 8,000 |
+| passage_native *(baseline)* | 0.811 | 0.535 | 0.634 | 4,000 |
+| fixed_256_64 *(naive control)* | 0.811 | 0.533 | 0.632 | 4,000 |
+| sentence_window_2 | 0.764 | 0.480 | 0.584 | 14,665 |
+| proposition | 0.734 | 0.449 | 0.562 | 18,284 |
+
+**Hindi (cross-lingual) — winner: `crosslingual_passage`**
+| strategy | R@5 | MRR@10 | nDCG@10 |
+|---|---|---|---|
+| **crosslingual_passage** | **0.647** | **0.396** | **0.481** |
+| contextual_passage | 0.487 | 0.299 | 0.375 |
+| passage_native *(baseline)* | 0.477 | 0.307 | 0.383 |
+
+**Four findings:**
+1. **Naive fixed-size chunking is a no-op here.** Passages average 50 words, so a
+   128/256-token window never splits them — scores are identical to passage_native.
+2. **Contextual headers win English** (+3.7% R@5) at zero query-time cost.
+3. **Cross-lingual indexing is transformative for Hindi** (+36% relative R@5), for 2× index size.
+4. **Aggressive splitting hurts — honest negative result.** Quality declines
+   near-monotonically as chunk count rises (0.634 → 0.609 → 0.584 → 0.562 nDCG).
+   MS MARCO passages are already atomic answer units; splitting destroys useful context.
+
+Latency is flat at **~10–11 ms p50** across all strategies, even at 18,284 chunks.
 
 ### Network RTT (settles the STT choice)
 | Host | TCP | TCP+TLS |

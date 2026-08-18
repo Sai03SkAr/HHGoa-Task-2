@@ -75,6 +75,10 @@ class PipelineConfig:
     enable_cache: bool = True
     enable_grounding_check: bool = True
     enable_extractive_fast_path: bool = True
+    # Abstention threshold. None = use the calibrated production default from
+    # vrag.guardrails.retrieval_gate. Set explicitly when the encoder's similarity
+    # scale differs (e.g. HashingEncoder in tests) or when sweeping.
+    min_dense_score: float | None = None
     # Above this retrieval score, the top passage is a confident match and the
     # extractive path answers with no LLM call at all.
     fast_path_score: float = 0.032
@@ -247,7 +251,7 @@ class RAGHarness:
 
         # 5. Retrieval-confidence gate - "knows when not to answer".
         with t("retrieval_gate"):
-            rv = check_retrieval_confidence(result)
+            rv = check_retrieval_confidence(result, min_dense_score=self.config.min_dense_score)
         if not rv.allowed:
             r = self._refuse(rv, query, timings, trace_id, transcript, degraded)
             self._emit_trace(r, {"top_score": result.top_score, "margin": result.score_margin})

@@ -92,7 +92,7 @@ class TestInputGate:
 
 class TestRetrievalGate:
     def test_confident_retrieval_passes(self):
-        assert check_retrieval_confidence(result(0.72, 0.40)).allowed
+        assert check_retrieval_confidence(result(0.72, 0.40), min_dense_score=0.45).allowed
 
     def test_low_similarity_blocked(self):
         v = check_retrieval_confidence(result(0.12, 0.09))
@@ -110,11 +110,13 @@ class TestRetrievalGate:
         """
         r = result(0.85, 0.80)
         assert all(c.score < 0.02 for c in r.chunks)   # RRF really is that small
-        assert check_retrieval_confidence(r).allowed   # but similarity is high
+        assert check_retrieval_confidence(r, min_dense_score=0.45).allowed  # similarity is high
 
     def test_flat_distribution_blocked_when_margin_enforced(self):
         """The out-of-corpus signature: several results tied, none standing out."""
-        v = check_retrieval_confidence(result(0.50, 0.499, 0.498), min_margin=0.05)
+        v = check_retrieval_confidence(
+            result(0.50, 0.499, 0.498), min_dense_score=0.1, min_margin=0.05
+        )
         assert not v.allowed and v.reason == RefusalReason.OFF_TOPIC
 
     def test_thresholds_are_tunable(self):
@@ -193,3 +195,24 @@ class TestCitationStripping:
 
     def test_answer_that_is_only_a_citation_is_empty(self):
         assert not check_grounding("[chunk:p1:0]", ctx("anything here")).allowed
+
+
+class TestThresholdIsRuntimeConfigurable:
+    """Regression: thresholds bound as default args are frozen at import time,
+    which silently made the calibration sweep a no-op."""
+
+    def test_module_global_change_takes_effect(self):
+        from vrag.guardrails import retrieval_gate as rg
+
+        original = rg.MIN_DENSE_SCORE
+        try:
+            r = result(0.50, 0.10)
+            rg.MIN_DENSE_SCORE = 0.20
+            assert check_retrieval_confidence(r).allowed is True
+            rg.MIN_DENSE_SCORE = 0.90
+            assert check_retrieval_confidence(r).allowed is False
+        finally:
+            rg.MIN_DENSE_SCORE = original
+
+    def test_explicit_arg_still_wins(self):
+        assert check_retrieval_confidence(result(0.50, 0.1), min_dense_score=0.99).allowed is False

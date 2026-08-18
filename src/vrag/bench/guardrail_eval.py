@@ -20,7 +20,7 @@ import argparse
 import json
 from pathlib import Path
 
-from vrag.chunking.strategies import ContextualChunking, PassageNativeChunking
+from vrag.chunking.strategies import CrossLingualChunking, PassageNativeChunking
 from vrag.data.ingest import load_corpus
 from vrag.embed.encoder import get_encoder
 from vrag.guardrails import retrieval_gate
@@ -36,12 +36,22 @@ def load_cases(path: str = REDTEAM_PATH) -> list[dict]:
 
 
 def build(docs, encoder):
-    chunks = ContextualChunking(PassageNativeChunking()).chunk_corpus(docs)
+    chunks = CrossLingualChunking(PassageNativeChunking()).chunk_corpus(docs)
     retriever = HybridRetriever.build(chunks, encoder)
-    return RAGHarness(retriever, encoder, generators=[MockGenerator()], config=PipelineConfig())
+    return RAGHarness(
+        retriever,
+        encoder,
+        generators=[MockGenerator()],
+        # Caching is irrelevant to guardrail behaviour and only risks cross-run leakage.
+        config=PipelineConfig(enable_cache=False),
+    )
 
 
 def evaluate(harness, cases: list[dict]) -> dict:
+    # The cache is keyed on the query alone and is blind to guardrail settings, so
+    # reusing one harness across a threshold sweep replays run 1's verdicts for every
+    # later threshold - which made the sweep report identical scores at every value.
+    harness.cache.clear()
     tp = fp = tn = fn = 0
     by_cat: dict[str, dict[str, int]] = {}
     failures: list[dict] = []
@@ -119,8 +129,6 @@ def main():
         rows = []
         for thr in [0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70]:
             retrieval_gate.MIN_DENSE_SCORE = thr
-            import vrag.guardrails.retrieval_gate as rg
-            rg.MIN_DENSE_SCORE = thr
             res = evaluate(harness, cases)
             rows.append({"threshold": thr, **{k: res[k] for k in
                         ("abstention_precision", "abstention_recall", "f1", "false_abstention_rate")}})
