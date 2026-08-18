@@ -59,6 +59,11 @@ We hit <200ms on the core RAG window (transcript → first token), measure retri
 ## Reproduce the numbers
 
 ```bash
+# one-time: fetch the Hindi validation parquet and build the corpus
+.venv/bin/python -c "from huggingface_hub import hf_hub_download; \
+  print(hf_hub_download('ai4bharat/MSMARCO-XI', 'validation/hinval.parquet', repo_type='dataset'))"
+PYTHONPATH=src .venv/bin/python -m vrag.data.ingest --parquet <path printed above> --max-queries 6000
+
 # chunking bake-off across all 9 strategies, English + Hindi
 PYTHONPATH=src .venv/bin/python -m vrag.bench.retrieval_eval --queries 200 --docs 4000 --hindi
 

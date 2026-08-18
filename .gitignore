@@ -7,5 +7,9 @@ data/corpus/*.jsonl
 data/corpus/*.bin
 data/corpus/*.pkl
 data/index/
+# The HF cache symlink is machine-specific (an absolute path into
+# ~/.cache/huggingface) - committing it breaks a fresh clone on any other
+# machine. Each person fetches their own copy; see README quick start.
+data/raw/
 web/node_modules/
 .DS_Store
