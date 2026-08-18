@@ -1,0 +1,2 @@
+/Users/saisalelkar/Desktop/HHGoa Task2/src/vrag/embed/encoder.py:81: UserWarning: The model sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 now uses mean pooling instead of CLS embedding. In order to preserve the previous behaviour, consider either pinning fastembed version to 0.5.1 or using `add_custom_model` functionality.
+  self._model = TextEmbedding(model_name=self.model_name)

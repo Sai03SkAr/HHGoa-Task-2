@@ -1,0 +1,17 @@
+[project]
+name = "vrag"
+version = "0.1.0"
+description = "Voice-enabled RAG pipeline - HH Goa 2026 Task 2"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q --tb=short"
+markers = [
+    "slow: tests that load real models or hit network",
+    "network: tests requiring network access",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
