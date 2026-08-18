@@ -102,7 +102,7 @@ PYTHONPATH=src .venv/bin/python -m vrag.bench.guardrail_eval --docs 4000 --posit
 
 ---
 
-## B3. Cross-lingual abstention calibration (~2 h)
+## ✅ B3. Cross-lingual abstention calibration — **DONE**
 
 **Suspected bug, not yet confirmed.** Cross-lingual similarity runs systematically lower
 than same-language similarity:
@@ -157,7 +157,7 @@ one-line change rather than editing it yourself.)*
 
 ---
 
-## B5. Speed up embedding — the only remaining latency lever (~3 h)
+## ✅ B5. Embedding speed — **INVESTIGATED, CLOSED** (not worth doing)
 
 From `bench_results/LATENCY.md`: embedding is **11.81 ms of the 14.26 ms core RAG P50 —
 83% of the entire budget.** Retrieval is 1.76 ms. There is nothing left to win in the
@@ -195,9 +195,9 @@ requirement. Do B2 first.
 |---|---|---|---|
 | ~~1~~ | ~~B1 fix test labels~~ | ✅ done | relabelled as `filter_safety` |
 | ~~2~~ | ~~B2 out-of-corpus abstention~~ | ✅ done | 70% → 100%; F1 0.955; false-abstain fell to 5.0% |
-| **3** | **B3 cross-lingual threshold** | 2 h | **next up** — protects the Hindi demo |
-| 4 | B4 scale confirmation | 3 h | credibility of the headline table |
-| 5 | B5 embedding speed | 3 h | only remaining latency lever |
-| 6 | B6 third language | 2 h | flourish only |
+| ~~3~~ | ~~B3 cross-lingual threshold~~ | ✅ done | Hindi false-abstention 13.3% → 6.7%; also found+fixed Hindi guardrail bypass |
+| ~~4~~ | ~~B4 scale confirmation~~ | ✅ done | see bench_results/RETRIEVAL.md |
+| ~~5~~ | ~~B5 embedding speed~~ | ✅ closed | model already quantized; 14× inside budget — see bench_results/EMBEDDING.md |
+| 6 | B6 third language | 2 h | optional flourish; not required |
 
 **If short on time, do B1 and B2.**

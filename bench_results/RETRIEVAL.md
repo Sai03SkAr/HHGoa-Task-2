@@ -138,3 +138,79 @@ Chosen because:
 (+1.2% English nDCG, −2.9% Hindi). The switch is one line.
 
 That composability is the reason a twelve-configuration sweep was affordable at all.
+
+
+---
+
+# Scale confirmation (B4) — 20,000 documents
+
+The tables above screen all 12 configurations at 4,000 documents. Comparison between
+strategies is valid there (identical corpus for all), but absolute recall is optimistic —
+retrieval gets harder as the corpus grows. This is the tier-2 confirmation of the top 3 at
+**5× the corpus**.
+
+**Setup:** 20,000 passages · 300 labelled queries · same hybrid retrieval.
+**Reproduce:**
+```bash
+PYTHONPATH=src python -m vrag.bench.retrieval_eval --queries 300 --docs 20000 --hindi \
+  --only crosslingual_passage,contextual_passage,crosslingual_contextual
+```
+
+| strategy | lang | chunks | R@1 | R@5 | R@20 | MRR@10 | nDCG@10 | p50 ms |
+|---|---|---|---|---|---|---|---|---|
+| contextual_passage | en | 20,000 | **0.336** | **0.783** | 0.974 | **0.538** | 0.623 | 17.1 |
+| crosslingual_contextual | en | 40,000 | 0.335 | 0.772 | 0.971 | 0.533 | 0.623 | 16.0 |
+| crosslingual_passage | en | 40,000 | 0.330 | 0.773 | **0.978** | 0.530 | 0.623 | 16.0 |
+| **crosslingual_contextual** | **hi** | 40,000 | **0.187** | **0.546** | **0.787** | **0.341** | **0.418** | 21.2 |
+| **crosslingual_passage** | **hi** | 40,000 | 0.170 | 0.544 | 0.783 | 0.331 | 0.407 | 21.5 |
+| contextual_passage | hi | 20,000 | 0.133 | 0.348 | 0.567 | 0.225 | 0.284 | 11.3 |
+
+## What scaling changed
+
+**1. Absolute scores dropped, as expected.** English nDCG 0.643 → 0.623, Hindi 0.482 →
+0.407. The 4,000-document numbers *were* optimistic, exactly as flagged. Reporting both is
+the honest thing to do; a submission quoting only the small-corpus figure would be
+overstating.
+
+**2. The cross-lingual advantage GREW.** On Hindi, cross-lingual indexing beats
+contextual-only by:
+
+| corpus | crosslingual nDCG | contextual nDCG | relative gain |
+|---|---|---|---|
+| 4,000 docs | 0.482 | 0.375 | **+29%** |
+| 20,000 docs | 0.407 | 0.284 | **+43%** |
+
+This is the single most important finding of the scale run. As the corpus grows, a Hindi
+query has more English passages to be confused by — so indexing the aligned Hindi text
+matters *more*, not less. Without it, Hindi retrieval degrades far faster than English.
+
+**3. English is a three-way tie** (nDCG 0.623 for all three). At 4,000 documents
+`contextual_passage` led by 3.7% R@5; at 20,000 that lead has evaporated. The contextual
+header helps disambiguate in a small corpus and stops mattering in a large one.
+
+**4. The two cross-lingual variants are equivalent.** `crosslingual_contextual` edges
+`crosslingual_passage` on Hindi (0.418 vs 0.407, +2.7%) with English identical — but at
+4,000 docs the ranking was reversed (0.468 vs 0.482). A margin that flips sign between
+corpus sizes is noise, not signal.
+
+## Shipped configuration — unchanged
+
+```python
+CrossLingualChunking(PassageNativeChunking())     # crosslingual_passage
+```
+
+Confirmed at 5× scale. Cross-lingual indexing is **essential** and its value increases with
+corpus size. The choice between the two cross-lingual variants is within noise, so the
+simpler one stays.
+
+## One observation for deployment sizing
+
+Hindi queries at 40,000 chunks showed a **P100 of ~2,200 ms** against a P50 of 21 ms. English
+on the same index was 37 ms P100. This is a small number of extreme outliers, not a shifted
+distribution — most likely GC pauses or memory pressure at 40k × 384-dim vectors plus the
+ONNX runtime on a machine that was also indexing.
+
+It did not appear at 4,000 documents (P100 58 ms) and should be re-measured on the actual
+deployment host before sizing memory. Flagged rather than smoothed over, because a 2-second
+tail would be very visible in a live demo. **Practical mitigation already in place:** the
+semantic cache cut P100 from 172 ms to 18.8 ms on warm traffic in the latency benchmark.
