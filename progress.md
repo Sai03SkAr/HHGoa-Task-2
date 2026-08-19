@@ -1,6 +1,6 @@
 # Progress Tracker
 
-**Last updated:** Aug 18, 2026 (johniton branch, Person A track) · **Test status:** 218 passing, 0 failing
+**Last updated:** Aug 18, 2026 (johniton branch, Person A track) · **Test status:** 220 passing, 0 failing
 Read this file first if you are picking up the project. It records what is done,
 what is proven by measurement, what is broken, and what is left.
 
@@ -13,7 +13,7 @@ Companion docs: [plan.md](plan.md) (what & why) · [docs/DECISIONS.md](docs/DECI
 ```bash
 uv venv --python 3.12 .venv
 uv pip install pydantic pytest fastapi uvicorn httpx numpy hnswlib fastembed datasets
-.venv/bin/python -m pytest tests/          # 218 tests, fully offline, ~1s
+.venv/bin/python -m pytest tests/          # 220 tests, fully offline, ~1s
 ```
 
 Rebuild the corpus — the parquet symlink that used to be committed pointed at
@@ -38,7 +38,7 @@ PYTHONPATH=src .venv/bin/python -m vrag.bench.guardrail_eval --sweep
 
 | # | Requirement | Status | Evidence |
 |---|---|---|---|
-| 1 | Speech-to-text | 🟡 code hardened, unverified | Both providers implemented + hardened (fixed a Sarvam model/endpoint mismatch, added HTTP error surfacing, 16 offline tests); frontend done (lang toggle, level meter, error states); deployment config written. **Still needs an API key + a live mic to prove** — see [PERSON_A.md](PERSON_A.md) status table |
+| 1 | Speech-to-text | 🟢 **ElevenLabs live-verified** | Real key, real API calls (Aug 19): correct transcription of English + Hindi speech, request contract confirmed, and a real confidence-leak bug found + fixed (non-speech audio was passing the low-confidence gate as a fake transcript). Sarvam remains unverified (task only requires picking one). Frontend done; deployment config written but unbuilt (no Docker in this sandbox — `flyctl` installed and ready for a remote build). **Still open: no real human mic audio tested (TTS-generated clips only), no live public URL yet** — see [PERSON_A.md](PERSON_A.md) status table |
 | 2 | Chunking (vast) | 🟢 done, running | 9 strategies + labelled bake-off |
 | 3 | < 200ms | 🟢 **PASS incl. P100** | core RAG P50 **14.3ms** / P70 16.7 / **P100 172.6ms** |
 | 4 | P50/P70/P100 | 🟢 done | per-stage, cold+warm, 200 queries — [bench_results/LATENCY.md](bench_results/LATENCY.md) |
@@ -60,8 +60,8 @@ Legend: 🟢 done · 🟡 partial/blocked · 🔴 not started
 | `guardrails/` | input, retrieval, grounding | 33 |
 | `harness/resilience,cache` | retry, breaker, semantic cache | 25 |
 | `harness/orchestrator.py` | the pipeline | 25 |
-| `stt/` (mocked HTTP) | ElevenLabs + Sarvam response parsing, error surfacing | 16 |
-| **Total** | | **218 passing, 0 failing** |
+| `stt/` (mocked HTTP + live-verified) | ElevenLabs + Sarvam response parsing, error surfacing, confidence mapping | 20 |
+| **Total** | | **220 passing, 0 failing** |
 
 ---
 
