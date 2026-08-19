@@ -50,14 +50,16 @@ class TestElevenLabsSTT:
             p.transcribe(b"audio")
 
     def test_parses_realistic_response(self, monkeypatch):
+        # Shape confirmed against a live key, Aug 2026 (see docs/DECISIONS.md
+        # D-007 addendum): real word entries carry type="word".
         payload = {
             "text": "what is a corporation",
             "language_code": "en",
             "words": [
-                {"text": "what", "logprob": -0.02},
-                {"text": "is", "logprob": -0.01},
-                {"text": "a", "logprob": -0.03},
-                {"text": "corporation", "logprob": -0.10},
+                {"text": "what", "type": "word", "logprob": -0.02},
+                {"text": "is", "type": "word", "logprob": -0.01},
+                {"text": "a", "type": "word", "logprob": -0.03},
+                {"text": "corporation", "type": "word", "logprob": -0.10},
             ],
         }
         monkeypatch.setattr(
@@ -89,6 +91,46 @@ class TestElevenLabsSTT:
         )
         t = ElevenLabsSTT(api_key="fake-key").transcribe(b"audio")
         assert t.confidence == 0.0
+
+    def test_audio_event_only_forces_zero_confidence(self, monkeypatch):
+        # Real bug, found live Aug 2026: noisy/non-speech audio comes back as
+        # e.g. text="[static]" with a *high*-confidence audio_event entry
+        # (Scribe is very sure it heard static). Averaging that logprob in
+        # with real words let noise pass MIN_TRANSCRIPT_CONFIDENCE as if it
+        # were a genuine transcript. No type="word" entries at all -> the
+        # gate must treat this as unclear regardless of the raw logprob.
+        payload = {
+            "text": "[static]",
+            "language_code": "eng",
+            "words": [{"text": "[static]", "type": "audio_event", "logprob": -0.13}],
+        }
+        monkeypatch.setattr(
+            "vrag.stt.elevenlabs.urllib.request.urlopen",
+            lambda req, timeout=None: _FakeResponse(payload),
+        )
+        t = ElevenLabsSTT(api_key="fake-key").transcribe(b"audio")
+        assert t.text == "[static]"
+        assert t.confidence == 0.0
+
+    def test_audio_event_excluded_when_mixed_with_real_words(self, monkeypatch):
+        # A clip with both real speech and a noise annotation should be
+        # scored on the real words only, not diluted by the audio_event.
+        payload = {
+            "text": "hello [music]",
+            "language_code": "en",
+            "words": [
+                {"text": "hello", "type": "word", "logprob": -0.02},
+                {"text": "[music]", "type": "audio_event", "logprob": -5.0},
+            ],
+        }
+        monkeypatch.setattr(
+            "vrag.stt.elevenlabs.urllib.request.urlopen",
+            lambda req, timeout=None: _FakeResponse(payload),
+        )
+        t = ElevenLabsSTT(api_key="fake-key").transcribe(b"audio")
+        # Driven only by "hello"'s -0.02 logprob; the -5.0 audio_event must
+        # not drag this down.
+        assert t.confidence > 0.9
 
     def test_http_error_surfaces_response_body(self, monkeypatch):
         def raise_http_error(req, timeout=None):
