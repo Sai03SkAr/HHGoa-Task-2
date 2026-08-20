@@ -81,6 +81,26 @@ clips, not the 30-clip real-human-audio WER benchmark `bench/stt_eval.py` calls 
 Sarvam remains completely unverified (no key created for it - the task only requires
 picking one provider, and ElevenLabs is it).
 
+**Addendum 3, johniton branch, Aug 20 — the 30-clip benchmark actually ran:** `bench/stt_eval.py`
+was executed for the first time, against the live ElevenLabs key, with 30 gTTS-synthesized
+clips (still not real human speech - no mic in this sandbox, documented as a limitation in
+the report itself). Running it immediately found a bug in the benchmark's own scoring, not
+the provider: `word_error_rate()` did no case/punctuation normalization, so perfect
+transcriptions like "What is Hightail software?" scored as fully wrong against a lowercased,
+unpunctuated reference. Fixed using the same Devanagari-safe keep-set approach as
+`index/lexical.py`'s tokenizer (plain `\w` excludes combining marks), carving the two
+Devanagari punctuation codepoints back out since those need stripping. Real results after
+the fix: English WER 0.034, Hindi 0.245, hi-en (code-mixed) 0.587 at ~1.1-1.4s p50 latency.
+The hi-en number is misleading taken alone - Scribe correctly returns native mixed-script
+output (Devanagari for Hindi words, Latin for English) against a reference that was
+hand-authored in pure romanized Latin script, so raw string WER penalizes a correct
+transcription for using the "wrong" script. Full writeup in `bench_results/STT.md`.
+
+Separately: two real attempts to put this behind a public URL (Fly.io, then Hugging Face
+Spaces' Docker SDK) both hit a payment requirement on the free tier, not a technical
+blocker - see `PERSON_A.md` A5. This decision (ElevenLabs as STT provider) is unaffected;
+deployment is a separate, still-open problem.
+
 ---
 
 ## D-006 · Corpus: Hindi validation parquet only (461.9 MB), not the 55.6 GB dataset

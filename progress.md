@@ -1,6 +1,6 @@
 # Progress Tracker
 
-**Last updated:** Aug 18, 2026 (johniton branch, Person A track) · **Test status:** 220 passing, 0 failing
+**Last updated:** Aug 20, 2026 (johniton branch, Person A track) · **Test status:** 224 passing, 0 failing
 Read this file first if you are picking up the project. It records what is done,
 what is proven by measurement, what is broken, and what is left.
 
@@ -13,7 +13,7 @@ Companion docs: [plan.md](plan.md) (what & why) · [docs/DECISIONS.md](docs/DECI
 ```bash
 uv venv --python 3.12 .venv
 uv pip install pydantic pytest fastapi uvicorn httpx numpy hnswlib fastembed datasets
-.venv/bin/python -m pytest tests/          # 220 tests, fully offline, ~1s
+.venv/bin/python -m pytest tests/          # 224 tests, fully offline, ~1s
 ```
 
 Rebuild the corpus — the parquet symlink that used to be committed pointed at
@@ -38,7 +38,7 @@ PYTHONPATH=src .venv/bin/python -m vrag.bench.guardrail_eval --sweep
 
 | # | Requirement | Status | Evidence |
 |---|---|---|---|
-| 1 | Speech-to-text | 🟢 **ElevenLabs live-verified** | Real key, real API calls (Aug 19): correct transcription of English + Hindi speech, request contract confirmed, and a real confidence-leak bug found + fixed (non-speech audio was passing the low-confidence gate as a fake transcript). Sarvam remains unverified (task only requires picking one). Frontend done; deployment config written but unbuilt (no Docker in this sandbox — `flyctl` installed and ready for a remote build). **Still open: no real human mic audio tested (TTS-generated clips only), no live public URL yet** — see [PERSON_A.md](PERSON_A.md) status table |
+| 1 | Speech-to-text | 🟡 **ElevenLabs live-verified, deploy blocked** | Real key, real API calls (Aug 19-20): correct transcription of English + Hindi speech, request contract confirmed, a real confidence-leak bug found + fixed (non-speech audio was passing the low-confidence gate as a fake transcript), and a real 30-clip WER/latency benchmark run (English 0.034 WER, Hindi 0.245, hi-en 0.587 — see [bench_results/STT.md](bench_results/STT.md) for why hi-en's number overstates real error). Sarvam remains unverified (task only requires picking one). Frontend done. Deployment is genuinely blocked, not just unbuilt: Fly.io and Hugging Face Spaces both require payment on their free container tiers, which the user declined; evaluating card-free alternatives (Koyeb) next. **Still open: no real human mic audio tested (TTS-generated clips only), no live public URL** — see [PERSON_A.md](PERSON_A.md) status table |
 | 2 | Chunking (vast) | 🟢 done, running | 9 strategies + labelled bake-off |
 | 3 | < 200ms | 🟢 **PASS incl. P100** | core RAG P50 **14.3ms** / P70 16.7 / **P100 172.6ms** |
 | 4 | P50/P70/P100 | 🟢 done | per-stage, cold+warm, 200 queries — [bench_results/LATENCY.md](bench_results/LATENCY.md) |
@@ -61,7 +61,8 @@ Legend: 🟢 done · 🟡 partial/blocked · 🔴 not started
 | `harness/resilience,cache` | retry, breaker, semantic cache | 25 |
 | `harness/orchestrator.py` | the pipeline | 25 |
 | `stt/` (mocked HTTP + live-verified) | ElevenLabs + Sarvam response parsing, error surfacing, confidence mapping | 20 |
-| **Total** | | **220 passing, 0 failing** |
+| `bench/stt_eval.py` | WER scoring correctness (case/punctuation/Devanagari-safe normalization) | 4 |
+| **Total** | | **224 passing, 0 failing** |
 
 ---
 
@@ -161,7 +162,7 @@ File map: [OWNERSHIP.md](OWNERSHIP.md)
 
 | File | Scope | Own key | First task |
 |---|---|---|---|
-| [PERSON_A.md](PERSON_A.md) | STT, frontend, deployment | ElevenLabs + Sarvam | 🟡 code hardened + tested offline, frontend done, deploy config written — **still needs a live key + real mic**, see status table in PERSON_A.md |
+| [PERSON_A.md](PERSON_A.md) | STT, frontend, deployment | ElevenLabs + Sarvam | 🟡 STT live-verified + benchmarked, frontend done — **deployment blocked on payment requirements at every free-tier host tried**, see status table in PERSON_A.md |
 | [PERSON_B.md](PERSON_B.md) | Chunking, index, guardrails | **none — fully offline** | Out-of-corpus abstention (70% → 90%) |
 | [PERSON_C.md](PERSON_C.md) | LLM, harness, API, answer quality | Groq | Wire up a real LLM (never run) |
 
@@ -172,8 +173,9 @@ Non-technical requirements (videos, posts, form): [SUBMISSION.md](SUBMISSION.md)
    requirement #6 is explicitly what the brief asks us to *show*.
 2. **Real LLM generation** (C1) — no real model has ever run in this pipeline; all 200
    benchmark answers came from the extractive path or mocks.
-3. **STT verification** (A1) — both providers are hardened and offline-tested (johniton
-   branch), but neither has touched a real API call or a real microphone yet.
+3. **A live public URL** (A5) — the RAG pipeline and STT are both verified against real
+   traffic now; the only thing missing for an actual demo link is a container host that's
+   both free and doesn't require a payment method. See PERSON_A.md for what's been tried.
 
 ## 7. Known limitations
 
@@ -187,4 +189,6 @@ Non-technical requirements (videos, posts, form): [SUBMISSION.md](SUBMISSION.md)
    and off-context answers; a fluent paraphrase with a subtle factual flip could pass.
 4. **Extractive fast path is weak on non-factoid queries** — fine as a fallback, not a
    primary generator.
-5. **No real audio tested yet.** STT correctness is unproven until a key exists.
+5. **STT is verified against a real key but not real human speech.** All live testing
+   (correctness, the confidence-leak fix, the 30-clip WER benchmark) used TTS-synthesized
+   audio — no microphone exists in this environment.
