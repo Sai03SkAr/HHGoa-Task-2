@@ -24,7 +24,13 @@ primary_region = "bom"
   [[http_service.checks]]
     interval = "15s"
     timeout = "5s"
-    grace_period = "90s"
+    # Measured locally (johniton branch, Aug 2026): index build for
+    # MAX_DOCS=4000 took 97-185s depending on CPU contention, well past a
+    # naive 90s grace period. Shared-CPU Fly machines are likely to land on
+    # the slow end of that range, not the fast one - a tight grace period
+    # here fails health checks on an otherwise-correct build, not a broken
+    # one.
+    grace_period = "240s"
     method = "GET"
     path = "/health"
 

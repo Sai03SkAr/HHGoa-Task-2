@@ -46,7 +46,10 @@ EXPOSE 8000
 
 # getUserMedia refuses plain HTTP in the browser - TLS termination happens at
 # the platform edge (Fly/Railway/etc.), not in this container.
-HEALTHCHECK --interval=15s --timeout=5s --start-period=90s --retries=3 \
+# start-period matches fly.toml's grace_period: index build measured locally
+# at 97-185s for MAX_DOCS=4000, so 90s was cutting it close on a fast run and
+# wrong on a slow one.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=240s --retries=3 \
     CMD python -c "import urllib.request as u,sys; sys.exit(0 if u.urlopen('http://localhost:8000/health', timeout=3).status == 200 else 1)"
 
 CMD ["uvicorn", "vrag.api.server:app", "--host", "0.0.0.0", "--port", "8000"]
