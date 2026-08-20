@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -104,10 +105,34 @@ def save_manifest(rows: list[ManifestRow], path: str) -> None:
             f.write(json.dumps(r.to_json(), ensure_ascii=False) + "\n")
 
 
+# Same keep-set as index/lexical.py's _TOKEN: plain \w excludes Devanagari
+# combining marks (category Mn/Mc), so a naive "strip non-word chars off each
+# end" would eat the dependent vowel sign off a word like "है" and corrupt it.
+# Match against what to *keep*, not what to strip, same fix as that bug -
+# except U+0964/U+0965 (danda / double danda) must stay excluded from the
+# keep-set even though they fall inside ऀ-ൿ: they are sentence
+# punctuation ("है।"), not letters, and this normalizer needs them stripped.
+_KEEP = r"0-9A-Za-z_ऀ-ॣ०-ൿ‌‍"
+_PUNCT_STRIP = re.compile(rf"^[^{_KEEP}]+|[^{_KEEP}]+$")
+
+
+def _normalize_words(text: str) -> list[str]:
+    """Lowercase and strip surrounding punctuation per token before WER comparison.
+
+    Without this, a perfect transcription like "What is Hightail software?"
+    scores as 4/4 wrong against a lowercased, unpunctuated reference - the
+    live A2 run (Aug 2026) initially reported ~0.42 mean WER on clips a
+    manual read-through showed were transcribed correctly; the gap was this
+    normalization gap, not a provider accuracy problem. Case/punctuation are
+    not signal for STT correctness, so both are normalized away here.
+    """
+    return [w for w in (_PUNCT_STRIP.sub("", t).lower() for t in text.split()) if w]
+
+
 def word_error_rate(reference: str, hypothesis: str) -> float:
     """Standard WER: Levenshtein edit distance over words, normalized by reference length."""
-    ref = reference.split()
-    hyp = hypothesis.split()
+    ref = _normalize_words(reference)
+    hyp = _normalize_words(hypothesis)
     if not ref:
         return 0.0 if not hyp else 1.0
     # DP edit distance (substitution, insertion, deletion), unit cost.
@@ -185,6 +210,25 @@ def write_report(summary: dict, results: list[ClipResult], path: str) -> None:
         "",
         "Requirement #1: pick Sarvam or ElevenLabs, with evidence.",
         "Reproduce: `python -m vrag.bench.stt_eval --manifest bench_results/stt_manifest.jsonl`",
+        "",
+        "## Methodology caveats — read before trusting a number below",
+        "",
+        "- **Clips are TTS-synthesized (gTTS), not recorded human speech.** No",
+        "  microphone was available where this was run. Real accents, mic",
+        "  quality, and background noise are untested; this measures the",
+        "  provider on clean synthetic audio, not the hardest real case.",
+        "- **hi-en (code-mixed) WER overstates real error.** The reference text",
+        "  was hand-authored in romanized Latin script (e.g. `\"mujhe corporation",
+        "  ka definition batao\"`), but Scribe correctly returns native",
+        "  mixed-script output - Hindi words in Devanagari, English words in",
+        "  Latin (e.g. `\"मुझे corporation का definition बताओ।\"`). Word-for-word",
+        "  that is a correct transcription; naive string WER scores it as mostly",
+        "  wrong because it never transliterates across scripts. Read the actual",
+        "  transcripts before trusting the hi-en number - a genuine per-clip",
+        "  error (e.g. \"glenoid\" heard as \"Glidoid\") is a small fraction of it.",
+        "- **Sarvam is absent from this report if `SARVAM_API_KEY` was unset when",
+        "  it ran** - this benchmark only scores providers with a live key",
+        "  available; see the summary below for which ones actually ran.",
         "",
     ]
     failures = [r for r in results if not r.ok]
