@@ -24,10 +24,17 @@ CORPUS = [
 
 
 @pytest.fixture(autouse=True)
-def _state():
+def _state(tmp_path):
     chunks = [Chunk(chunk_id=i, text=t, doc_id=i) for i, t in CORPUS]
     enc = HashingEncoder(dim=128)
     server.STATE.update({
+        # Pin the trace sink per-test. `/latency` and `/stats` read persisted
+        # traces (C4), and STATE without this key falls through to the real
+        # DEFAULT_TRACE_PATH - so any server run on this machine leaked its
+        # traffic into the suite and `test_latency_empty_before_traffic` failed
+        # on a developer box while passing in CI. Test results must not depend
+        # on whether the app has ever been run here.
+        "trace_path": str(tmp_path / "traces.jsonl"),
         # HashingEncoder's similarity scale differs from the production model's,
         # so pin the abstention threshold rather than inheriting production tuning.
         "harness": RAGHarness(
