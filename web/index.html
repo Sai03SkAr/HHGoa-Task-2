@@ -18,15 +18,32 @@
   .sub{color:var(--muted);font-size:13px;margin-bottom:20px}
   .panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;
          padding:16px;margin-bottom:16px}
-  .row{display:flex;gap:8px;flex-wrap:wrap}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
   input[type=text]{flex:1;min-width:240px;background:#0d1117;border:1px solid var(--border);
         color:var(--text);padding:10px 12px;border-radius:8px;font-size:15px}
   button{background:var(--accent);color:#fff;border:0;padding:10px 18px;border-radius:8px;
-         font-weight:600;cursor:pointer;font-size:14px}
+         font-weight:600;cursor:pointer;font-size:14px;min-height:44px}
   button.mic{background:var(--accent2)}
   button.rec{background:#da3633;animation:pulse 1.2s infinite}
   button:disabled{opacity:.5;cursor:not-allowed;animation:none}
   @keyframes pulse{50%{opacity:.6}}
+  .langtoggle{display:flex;border:1px solid var(--border);border-radius:8px;overflow:hidden;flex-shrink:0}
+  .langtoggle button{background:#0d1117;color:var(--muted);border-radius:0;padding:10px 14px;
+        font-size:13px;min-height:44px}
+  .langtoggle button.active{background:var(--accent2);color:#fff}
+  .level{height:6px;border-radius:999px;background:#0d1117;border:1px solid var(--border);
+         margin-top:10px;overflow:hidden;display:none}
+  .level.live{display:block}
+  .level .bar{height:100%;width:0%;background:var(--accent2);transition:width 60ms linear}
+  @media (max-width:520px){
+    body{padding:14px}
+    .row{flex-direction:column;align-items:stretch}
+    input[type=text]{min-width:0}
+    button{width:100%}
+    .langtoggle{width:100%}
+    .langtoggle button{flex:1}
+    .hud{grid-template-columns:repeat(2,1fr)}
+  }
   .answer{font-size:16px;line-height:1.6;white-space:pre-wrap}
   .abstain{color:var(--warn)}
   .badge{display:inline-block;font:600 11px var(--mono);padding:2px 8px;border-radius:999px;
@@ -54,9 +71,14 @@
   <div class="panel">
     <div class="row">
       <input type="text" id="q" placeholder="Ask a question — English or हिंदी" />
+      <div class="langtoggle" id="langtoggle">
+        <button data-lang="en-IN" class="active" type="button">EN</button>
+        <button data-lang="hi-IN" type="button">हिं</button>
+      </div>
       <button id="askBtn">Ask</button>
       <button id="micBtn" class="mic">🎤 Speak</button>
     </div>
+    <div class="level" id="level"><div class="bar" id="levelBar"></div></div>
     <div style="margin-top:10px">
       <span class="ex" onclick="setQ('what is a corporation')">what is a corporation</span>
       <span class="ex" onclick="setQ('भारत की राजधानी क्या है')">भारत की राजधानी…</span>
@@ -84,14 +106,28 @@
 const $ = id => document.getElementById(id);
 function setQ(t){ $('q').value = t; ask(); }
 
+let lang = 'en-IN';
+document.querySelectorAll('#langtoggle button').forEach(b => {
+  b.onclick = () => {
+    lang = b.dataset.lang;
+    document.querySelectorAll('#langtoggle button').forEach(x => x.classList.toggle('active', x === b));
+  };
+});
+
+let healthOk = false;
 async function health(){
   try{
     const h = await (await fetch('/health')).json();
+    healthOk = true;
     $('health').textContent = h.ready
       ? `${h.chunks.toLocaleString()} chunks · LLM ${h.llm} · STT ${h.stt}`
       : 'index building…';
-  }catch{ $('health').textContent = 'server unreachable'; }
+  }catch{
+    healthOk = false;
+    $('health').textContent = 'server unreachable — retrying…';
+  }
 }
+setInterval(health, 5000);
 
 function stat(label, val, over){
   return `<div class="stat"><div class="v ${over?'over':''}">${val}</div><div class="k">${label}</div></div>`;
@@ -101,8 +137,8 @@ function render(b){
   $('out').style.display = 'block';
   $('err').textContent = '';
   const ans = $('answer');
-  ans.textContent = b.answer;
-  ans.className = 'answer' + (b.abstained ? ' abstain' : '');
+  ans.textContent = b.answer && b.answer.trim() ? b.answer : '(no answer text returned)';
+  ans.className = 'answer' + ((b.abstained || !b.answer || !b.answer.trim()) ? ' abstain' : '');
 
   let badges = b.abstained
     ? `<span class="badge no">ABSTAINED · ${b.refusal_reason}</span>`
@@ -138,47 +174,105 @@ async function agg(){
   }catch{}
 }
 
+async function readErrorDetail(r){
+  try{
+    const j = await r.json();
+    // FastAPI validation errors ship `detail` as an array of {msg,...} objects,
+    // not a string - stringifying that array directly renders "[object Object]".
+    if(Array.isArray(j.detail)) return j.detail.map(d => d.msg || JSON.stringify(d)).join('; ');
+    return j.detail || j.error || JSON.stringify(j);
+  }catch{ return 'HTTP ' + r.status; }
+}
+
 async function ask(){
   const q = $('q').value.trim();
   if(!q) return;
+  if(!healthOk){ $('err').textContent = 'Server unreachable — check the connection and try again.'; return; }
   $('askBtn').disabled = true;
   try{
     const r = await fetch('/ask', {method:'POST', headers:{'Content-Type':'application/json'},
                                    body: JSON.stringify({query:q})});
-    if(!r.ok) throw new Error('HTTP ' + r.status);
+    if(!r.ok) throw new Error(await readErrorDetail(r));
     render(await r.json());
   }catch(e){ $('err').textContent = 'Request failed: ' + e.message; }
   finally{ $('askBtn').disabled = false; }
 }
 
 // ---- microphone capture -> /voice ----
-let rec = null, chunks = [];
+let rec = null, chunks = [], audioCtx = null, levelRaf = null;
+
+function startLevelMeter(stream){
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const src = audioCtx.createMediaStreamSource(stream);
+  const analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 512;
+  src.connect(analyser);
+  const data = new Uint8Array(analyser.frequencyBinCount);
+  $('level').classList.add('live');
+  const tick = () => {
+    analyser.getByteTimeDomainData(data);
+    let sum = 0;
+    for(const v of data){ const d = v - 128; sum += d*d; }
+    const rms = Math.sqrt(sum / data.length) / 128;
+    $('levelBar').style.width = Math.min(100, rms * 260).toFixed(0) + '%';
+    levelRaf = requestAnimationFrame(tick);
+  };
+  tick();
+}
+
+function stopLevelMeter(){
+  if(levelRaf) cancelAnimationFrame(levelRaf);
+  levelRaf = null;
+  if(audioCtx){ audioCtx.close(); audioCtx = null; }
+  $('level').classList.remove('live');
+  $('levelBar').style.width = '0%';
+}
+
 async function toggleMic(){
   if(rec && rec.state === 'recording'){ rec.stop(); return; }
+  $('err').textContent = '';
+  let stream;
   try{
-    const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+    stream = await navigator.mediaDevices.getUserMedia({audio:true});
+  }catch(e){
+    const msg = e.name === 'NotAllowedError'
+      ? 'Microphone permission denied — allow mic access in your browser settings and reload.'
+      : e.name === 'NotFoundError'
+        ? 'No microphone found on this device.'
+        : 'Microphone unavailable: ' + e.message;
+    $('err').textContent = msg;
+    return;
+  }
+  try{
     rec = new MediaRecorder(stream);
     chunks = [];
     rec.ondataavailable = e => chunks.push(e.data);
     rec.onstop = async () => {
       stream.getTracks().forEach(t=>t.stop());
+      stopLevelMeter();
       $('micBtn').classList.remove('rec');
       $('micBtn').textContent = '🎤 Speak';
+      if(!chunks.length || !chunks.reduce((n,c)=>n+c.size,0)){
+        $('err').textContent = 'No audio captured — try again.';
+        return;
+      }
       const blob = new Blob(chunks, {type: rec.mimeType || 'audio/webm'});
       const fd = new FormData();
       fd.append('file', blob, 'audio.webm');
-      fd.append('language', 'en-IN');
+      fd.append('language', lang);
       try{
         const r = await fetch('/voice', {method:'POST', body: fd});
+        if(!r.ok) throw new Error(await readErrorDetail(r));
         const b = await r.json();
         if(b.transcript && b.transcript.text) $('q').value = b.transcript.text;
         render(b);
       }catch(e){ $('err').textContent = 'Voice request failed: ' + e.message; }
     };
     rec.start();
+    startLevelMeter(stream);
     $('micBtn').classList.add('rec');
     $('micBtn').textContent = '⏹ Stop';
-  }catch(e){ $('err').textContent = 'Microphone unavailable: ' + e.message; }
+  }catch(e){ $('err').textContent = 'Recording failed: ' + e.message; }
 }
 
 $('askBtn').onclick = ask;

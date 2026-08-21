@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import urllib.error
 import urllib.request
 import uuid
 
@@ -39,9 +40,9 @@ def _multipart(fields: dict[str, str], file_field: str, filename: str, data: byt
 class ElevenLabsSTT:
     name = "elevenlabs"
 
-    def __init__(self, api_key: str | None = None, model: str = DEFAULT_MODEL, timeout_s: float = 15.0):
+    def __init__(self, api_key: str | None = None, model: str | None = None, timeout_s: float = 15.0):
         self.api_key = api_key or os.getenv("ELEVENLABS_API_KEY", "")
-        self.model = model
+        self.model = model or os.getenv("ELEVENLABS_STT_MODEL", DEFAULT_MODEL)
         self.timeout_s = timeout_s
 
     @property
@@ -61,15 +62,46 @@ class ElevenLabsSTT:
             STT_URL, data=body, headers={"xi-api-key": self.api_key, "Content-Type": content_type}
         )
         t0 = time.perf_counter()
-        with urllib.request.urlopen(req, timeout=self.timeout_s) as r:
-            payload = json.loads(r.read())
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as r:
+                payload = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"ElevenLabs STT HTTP {e.code}: {detail}") from e
         t1 = time.perf_counter()
 
         text = (payload.get("text") or "").strip()
         # Scribe returns per-word logprobs; average them into one confidence.
+        # VERIFIED against a live key (Aug 2026, real+synthetic clips): the
+        # `+ 1.0` mapping produces sane values for clear speech (~0.999) and
+        # a truncated/cut-off clip (~0.997 — Scribe silently drops the
+        # inaudible tail rather than returning it with low confidence, so
+        # this signal reflects confidence in what WAS transcribed, not how
+        # much of the audio was unclear).
+        #
+        # Real bug this testing surfaced: non-speech audio (tested with
+        # heavy noise) comes back as `text: "[static]"` with a *word* entry
+        # of `type: "audio_event"`, not `type: "word"`, and logprob -0.13 -
+        # i.e. Scribe is very confident it heard static. Averaging that
+        # logprob in the same pool as real words let noise pass the
+        # MIN_TRANSCRIPT_CONFIDENCE gate as if it were a genuine transcript.
+        # Only word-typed entries count toward confidence now; if a clip
+        # produced no actual words (only audio events / silence), the
+        # transcript is treated as unclear regardless of what the API's own
+        # confidence would suggest, so it correctly falls through to
+        # RefusalReason.TRANSCRIPT_UNCLEAR instead of reaching retrieval.
         words = payload.get("words") or []
-        confs = [w.get("logprob") for w in words if isinstance(w.get("logprob"), (int, float))]
-        confidence = 0.99 if not confs else max(0.0, min(1.0, sum(confs) / len(confs) + 1.0))
+        word_entries = [w for w in words if w.get("type") == "word"]
+        confs = [w.get("logprob") for w in word_entries if isinstance(w.get("logprob"), (int, float))]
+        if words and not word_entries:
+            # The API gave us a breakdown and none of it was real speech
+            # (only audio_event entries) - that's evidence of non-speech
+            # audio, not just missing per-word metadata.
+            confidence = 0.0
+        elif not confs:
+            confidence = 0.99
+        else:
+            confidence = max(0.0, min(1.0, sum(confs) / len(confs) + 1.0))
         return Transcript(
             text=text,
             lang=payload.get("language_code") or language,

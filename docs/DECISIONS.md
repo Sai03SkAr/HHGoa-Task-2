@@ -41,6 +41,66 @@ the geography claim but does not by itself prove end-to-end STT is faster. There
 both providers are implemented behind `STTProvider`, and `bench/stt` measures them
 head-to-head on identical audio. Switching is one env var (`STT_PROVIDER`).
 
+**Addendum, johniton branch, Aug 18:** found and fixed a real bug while hardening the
+providers for A1 — `sarvam.py` called the `/speech-to-text` (transcribe) endpoint with
+a `saaras` model name, but `saaras` is Sarvam's *translate*-to-English model family;
+`/speech-to-text` needs `saarika`. Switched the default to `saarika:v2.3` and made both
+providers' model names overridable via env (`ELEVENLABS_STT_MODEL` / `SARVAM_STT_MODEL`)
+without a redeploy. `src/vrag/bench/stt_eval.py` (the head-to-head harness this decision
+calls for) now exists and is offline-tested, but **has not been run against real audio or
+a real key** — no microphone or API key was available in that session. The decision to
+default to ElevenLabs therefore still rests on the network-RTT-parity + published-latency
+argument above, not on a real WER/latency comparison. That comparison is still the
+open item that would actually settle this.
+
+**Addendum 2, johniton branch, Aug 19 — first real ElevenLabs key:** the user created an
+ElevenLabs API key (Speech-to-Text scope only) and this session made the first real calls
+against the live API. Sandbox has no microphone, so test clips were generated via TTS
+(gTTS) rather than recorded - real speech content, synthetic delivery.
+
+- Clear English ("What is a corporation?") and clear Hindi
+  ("भारत की राजधानी क्या है") both transcribed correctly, confidence ~0.999,
+  ~1-1.5s latency per call. **The request contract is confirmed correct**: auth header,
+  multipart field names, JSON response shape all work as coded, no fixes needed there.
+- A truncated clip (cut mid-word) returned only the audible words with confidence still
+  ~0.998 - Scribe silently drops the inaudible tail rather than flagging uncertainty, so
+  the confidence signal reflects "how sure am I about what I transcribed," not "how much
+  of the audio was unclear." Worth knowing; not fixable by adjusting the mapping.
+- A heavily noise-degraded clip surfaced a **real bug**: it came back as
+  `text="[static]"` with a `words` entry of `type="audio_event"` (not `type="word"`) and
+  logprob -0.13 - Scribe is highly confident it heard static. The confidence heuristic
+  averaged every word's logprob regardless of type, so this would have passed
+  `MIN_TRANSCRIPT_CONFIDENCE` as a fake-genuine transcript and reached retrieval. Fixed
+  in `src/vrag/stt/elevenlabs.py` to only count `type="word"` entries; if the API
+  returns a words breakdown with none of it being real speech, confidence is forced to
+  0.0. Re-verified live through the actual `run_input_gate()` call, not just in
+  isolation: the noisy clip now correctly returns `RefusalReason.TRANSCRIPT_UNCLEAR`.
+
+Still not settled: this is one account's Speech-to-Text scope, tested with 4 synthetic
+clips, not the 30-clip real-human-audio WER benchmark `bench/stt_eval.py` calls for, and
+Sarvam remains completely unverified (no key created for it - the task only requires
+picking one provider, and ElevenLabs is it).
+
+**Addendum 3, johniton branch, Aug 20 — the 30-clip benchmark actually ran:** `bench/stt_eval.py`
+was executed for the first time, against the live ElevenLabs key, with 30 gTTS-synthesized
+clips (still not real human speech - no mic in this sandbox, documented as a limitation in
+the report itself). Running it immediately found a bug in the benchmark's own scoring, not
+the provider: `word_error_rate()` did no case/punctuation normalization, so perfect
+transcriptions like "What is Hightail software?" scored as fully wrong against a lowercased,
+unpunctuated reference. Fixed using the same Devanagari-safe keep-set approach as
+`index/lexical.py`'s tokenizer (plain `\w` excludes combining marks), carving the two
+Devanagari punctuation codepoints back out since those need stripping. Real results after
+the fix: English WER 0.034, Hindi 0.245, hi-en (code-mixed) 0.587 at ~1.1-1.4s p50 latency.
+The hi-en number is misleading taken alone - Scribe correctly returns native mixed-script
+output (Devanagari for Hindi words, Latin for English) against a reference that was
+hand-authored in pure romanized Latin script, so raw string WER penalizes a correct
+transcription for using the "wrong" script. Full writeup in `bench_results/STT.md`.
+
+Separately: two real attempts to put this behind a public URL (Fly.io, then Hugging Face
+Spaces' Docker SDK) both hit a payment requirement on the free tier, not a technical
+blocker - see `PERSON_A.md` A5. This decision (ElevenLabs as STT provider) is unaffected;
+deployment is a separate, still-open problem.
+
 ---
 
 ## D-006 · Corpus: Hindi validation parquet only (461.9 MB), not the 55.6 GB dataset

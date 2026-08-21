@@ -1,0 +1,42 @@
+# Fly.io deploy config - PERSON_A.md A5.
+# Mumbai (bom) chosen for proximity to Indic-audio speakers and STT vendor
+# edge PoPs measured in scripts/measure_rtt.py (docs/DECISIONS.md D-007).
+app = "vrag-hhgoa2026"
+primary_region = "bom"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  MAX_DOCS = "4000"
+
+# min_machines_running = 1 is the point: this pipeline is explicitly NOT
+# built for serverless (docs/LATENCY.md). The index (HNSW) and the ONNX
+# encoder are built once at startup and held in RAM; scaling to zero would
+# rebuild both on every wake and blow P100 into seconds.
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    interval = "15s"
+    timeout = "5s"
+    # Measured locally (johniton branch, Aug 2026): index build for
+    # MAX_DOCS=4000 took 97-185s depending on CPU contention, well past a
+    # naive 90s grace period. Shared-CPU Fly machines are likely to land on
+    # the slow end of that range, not the fast one - a tight grace period
+    # here fails health checks on an otherwise-correct build, not a broken
+    # one.
+    grace_period = "240s"
+    method = "GET"
+    path = "/health"
+
+# hnswlib holds 8,000 chunks x 384 dims in RAM alongside the ONNX runtime -
+# PERSON_A.md A5 calls out >=2GB as the floor.
+[[vm]]
+  memory = "2gb"
+  cpu_kind = "shared"
+  cpus = 2
