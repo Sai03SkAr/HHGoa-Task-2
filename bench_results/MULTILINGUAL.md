@@ -101,7 +101,10 @@ Every adversarial category — injection, unsafe, out-of-corpus, nonsense, empty
 > the plausible reading is that Tamil users receive **confident wrong answers rather
 > than refusals** — the opposite of what requirement #6 asks for.
 >
-> See §4 for the measurement that tests this directly.
+> **§4 tested this directly and confirmed it.** Tamil AUC is **0.489** — below
+> chance. The gate cannot fire on a Tamil query at all, and 70% of Tamil questions
+> are answered confidently from an irrelevant passage. **Do not quote Tamil's
+> 1.000 F1 from this table without §4.**
 
 ### The two bugs that adding a language exposed
 
@@ -205,13 +208,97 @@ chunk that exists.
 
 ---
 
-## 4. Does the gate actually discriminate for Tamil?
+## 4. Does the gate actually discriminate for Tamil? — **No. Measured.**
 
-*Measurement in progress — see the note in §2. This section records the top-similarity
-distribution for queries where the relevant passage WAS found in the top-5 versus
-where it was NOT, per language. If those two distributions do not separate for Tamil,
-the threshold carries no relevance information for Tamil and the 0% false-abstention
-rate is an artifact rather than a result.*
+The suspicion in §2 was that Tamil's perfect guardrail score is an artifact. It is.
+
+`bench/gate_eval.py` records the top-1 cosine the gate thresholds for every labelled
+query, splits those scores by whether retrieval actually found a relevant document
+(hit@5), and reports **AUC** — the probability a random hit outscores a random miss.
+AUC is used because it is invariant to where the threshold sits: 1.0 is perfect
+separation, **0.5 is noise**. A badly-placed threshold on a discriminative score is a
+tuning problem; a well-placed threshold on a non-discriminative score cannot be fixed
+by tuning at all, and only this distinction tells you which one you have.
+
+```bash
+PYTHONPATH=src python -m vrag.bench.gate_eval --queries 200 --docs 4000 \
+  --langs en,hi,ta --index-langs hi,ta
+```
+
+4,000 docs · 200 labelled queries · shipped `crosslingual_passage` index:
+
+| lang | thr | hit@5 | **AUC** | verdict | hit median | miss median | gap | abstains on hit | **abstains on miss** |
+|---|---|---|---|---|---|---|---|---|---|
+| en | 0.55 | 0.820 | **0.613** | very weak | 0.775 | 0.749 | +0.026 | 2.4% | **19.4%** |
+| hi | 0.51 | 0.645 | **0.672** | weak | 0.739 | 0.667 | +0.072 | 1.6% | **5.6%** |
+| **ta** | 0.51 | 0.300 | **0.489** | **none — arbitrary** | 0.822 | 0.825 | **−0.003** | 0.0% | **0.0%** |
+
+### Tamil: the threshold cannot fire, and could not be made to
+
+Three facts, each sufficient on its own:
+
+1. **AUC 0.489 is below chance.** The score carries no information about whether
+   retrieval succeeded. Tamil misses score *marginally higher* than Tamil hits
+   (mean 0.8144 vs 0.8113; median 0.825 vs 0.822).
+2. **The distributions do not merely overlap — they coincide.** The lowest-scoring
+   Tamil *miss* is **0.5638**, higher than the lowest-scoring Tamil *hit* (**0.5586**).
+   With a threshold of 0.51, every one of the 200 queries clears the bar. **No Tamil
+   query can be refused by this gate, ever.**
+3. **No threshold value repairs it.** Raising it to catch misses starts discarding
+   hits at the same rate, because the two populations are the same population. That
+   is what an AUC of 0.5 means, and it is why the fix cannot come from calibration.
+
+**Consequence, stated plainly: 140 of 200 Tamil queries (70%) retrieved nothing
+relevant, and the system answered confidently on every single one.** That is the exact
+failure requirement #6 exists to prevent, and the guardrail table in §2 — where Tamil
+scores a flawless 1.000 F1 and 0.0% false-abstention — actively conceals it.
+
+### Why the mechanism is exactly what §2 guessed
+
+Tamil similarity scores are **the highest of any language** (mean 0.81, vs 0.76 English
+and 0.73 Hindi). That looks like strength and is the opposite. A Tamil query is compared
+against an *aligned Tamil* passage, so it is a **same-language** comparison, which scores
+high on surface similarity whether or not the passage answers the question. English and
+Hindi queries against an English-anchored corpus have to bridge a real cross-lingual gap,
+and that gap is what leaves room for relevance to show up in the score.
+
+So the cross-lingual indexing that gave Tamil its 7.5× retrieval gain (§1) is the same
+mechanism that destroyed its abstention signal. **One change, both effects** — and the
+retrieval benchmark alone would never have shown the second one.
+
+### English and Hindi are weak too — read the 100% claims accordingly
+
+Hindi AUC 0.672 and English 0.613 are "weak" and "very weak", not good. The gate does
+carry real signal in both — English abstains on 19.4% of misses versus 2.4% of hits, an
+8× ratio, and Hindi 5.6% versus 1.6%, 3.6× — so it is directionally correct and worth
+having. But it is a coarse filter, not a reliable answerability check.
+
+This qualifies, and should be read alongside, the headline guardrail numbers in §2.
+Those measure **adversarial** inputs — injection, unsafe, out-of-corpus, nonsense —
+which are genuinely caught at 100% because they are unrelated to the corpus in any
+language. The hard case is a *legitimate* question whose answer retrieval simply failed
+to find, and on that case the gate is weak in English, weak in Hindi, and absent in
+Tamil. **"100% abstention recall" is true of the red-team set and not true of retrieval
+failure**, and those are different claims.
+
+### What would actually fix it
+
+Not a threshold. The signal has to change:
+
+- **An answerability check** — the third option in `PERSON_B.md` B2, and the only one
+  that addresses the cause. Ask *"does this passage contain an answer"* rather than
+  *"is this passage similar"*, via a small cross-encoder over the top-1 result. Budget
+  ≤20 ms against a 14.3 ms core-RAG P50, and measure it before shipping it.
+- **A Tamil-stronger encoder** (LaBSE, IndicBERT-family). This attacks the upstream
+  cause — Tamil hit@5 of 0.300 is what generates 140 misses in the first place. Fewer
+  misses is worth more than better refusal of them.
+- **Per-script margin thresholds.** `MIN_DENSE_MARGIN` is currently 0.0 (disabled).
+  Untested here, and a flat top-k distribution may separate Tamil hits from misses
+  where absolute similarity provably does not. Cheapest experiment of the three.
+
+Until one of these lands, the honest position is §5's: **claim two languages
+confidently, three honestly** — and Tamil's honesty now has a specific number attached
+rather than a caveat.
 
 ---
 
@@ -222,10 +309,20 @@ Tamil**. Its value grows with linguistic distance from English.
 
 **Claim two languages confidently, three honestly.** English and Hindi retrieval are
 solid. Tamil works end-to-end — ingestion, indexing, guardrails, refusals all behave —
-but retrieval quality is roughly a third of English. Presenting Tamil as an equal
-third language would overstate it. Presenting it as *"we added a Dravidian language,
-measured it, and found the embedding model is the bottleneck"* is both true and a
-better engineering story.
+but retrieval quality is roughly a third of English, **and §4 shows its abstention gate
+is inert**: 70% of Tamil questions retrieve nothing relevant and all of them are
+answered anyway. Presenting Tamil as an equal third language would overstate it.
+Presenting it as *"we added a Dravidian language, measured it, found the embedding model
+is the bottleneck, and then found that the same cross-lingual trick that rescued its
+retrieval silently destroyed its ability to refuse"* is both true and a better
+engineering story.
+
+**The one number not to quote unqualified.** Tamil's 1.000 guardrail F1 (§2) is the best
+figure in this document and the most misleading. It measures adversarial inputs, which
+are easy; §4 measures retrieval failure, which is the hard case, and there Tamil scores
+below chance. If a single line has to carry it: *guardrails catch 100% of adversarial
+inputs in all three languages; abstention on genuine retrieval failure is weak in
+English, weak in Hindi, and non-functional in Tamil.*
 
 **The generalizable lesson.** Every one of the three bugs here came from an assumption
 that held for Hindi and silently failed for Tamil — one regex spanning all Indic

@@ -1,0 +1,103 @@
+{
+  "config": {
+    "docs": 4000,
+    "queries": 200,
+    "index_langs": [
+      "hi",
+      "ta"
+    ],
+    "encoder": "fastembed"
+  },
+  "rows": [
+    {
+      "lang": "en",
+      "script": "latin",
+      "threshold": 0.55,
+      "n_hit": 164,
+      "n_miss": 36,
+      "hit_rate@5": 0.82,
+      "auc": 0.6131,
+      "hit_scores": {
+        "n": 164,
+        "min": 0.3453,
+        "p25": 0.6977,
+        "median": 0.7746,
+        "p75": 0.8308,
+        "max": 0.9231,
+        "mean": 0.7598
+      },
+      "miss_scores": {
+        "n": 36,
+        "min": 0.3957,
+        "p25": 0.5693,
+        "median": 0.7489,
+        "p75": 0.8176,
+        "max": 0.8866,
+        "mean": 0.7022
+      },
+      "abstain_on_hit_rate": 0.0244,
+      "abstain_on_miss_rate": 0.1944,
+      "eval_s": 2.4
+    },
+    {
+      "lang": "hi",
+      "script": "deva",
+      "threshold": 0.51,
+      "n_hit": 129,
+      "n_miss": 71,
+      "hit_rate@5": 0.645,
+      "auc": 0.6723,
+      "hit_scores": {
+        "n": 129,
+        "min": 0.4484,
+        "p25": 0.6549,
+        "median": 0.7387,
+        "p75": 0.7991,
+        "max": 0.8976,
+        "mean": 0.7286
+      },
+      "miss_scores": {
+        "n": 71,
+        "min": 0.4057,
+        "p25": 0.6036,
+        "median": 0.6666,
+        "p75": 0.7374,
+        "max": 0.8552,
+        "mean": 0.6685
+      },
+      "abstain_on_hit_rate": 0.0155,
+      "abstain_on_miss_rate": 0.0563,
+      "eval_s": 3.0
+    },
+    {
+      "lang": "ta",
+      "script": "taml",
+      "threshold": 0.51,
+      "n_hit": 60,
+      "n_miss": 140,
+      "hit_rate@5": 0.3,
+      "auc": 0.4892,
+      "hit_scores": {
+        "n": 60,
+        "min": 0.5586,
+        "p25": 0.7455,
+        "median": 0.8224,
+        "p75": 0.8765,
+        "max": 0.9886,
+        "mean": 0.8113
+      },
+      "miss_scores": {
+        "n": 140,
+        "min": 0.5638,
+        "p25": 0.7422,
+        "median": 0.825,
+        "p75": 0.8824,
+        "max": 0.9969,
+        "mean": 0.8144
+      },
+      "abstain_on_hit_rate": 0.0,
+      "abstain_on_miss_rate": 0.0,
+      "eval_s": 2.3
+    }
+  ]
+}

@@ -256,20 +256,42 @@ Guardrail eval at 4,000 docs (**baseline, before the Indic gibberish fix**):
 Tamil scores *better* than both — zero false abstentions. The two `nonsense` failures in
 every column are the Indic gibberish cases above.
 
-### ⏳ Still outstanding
+### ✅ Measured — all of B6's outstanding items are closed
 
-- **Re-run of the guardrail eval with the Indic gibberish fix.** Unit-tested and calibrated
-  against the corpus, but not yet confirmed at benchmark level. Expect `nonsense` 5/7 → 7/7.
-- **Tamil retrieval quality (R@5 / MRR / nDCG) is unmeasured.** Run:
+Results: **[bench_results/MULTILINGUAL.md](bench_results/MULTILINGUAL.md)**.
+
+- **Guardrail eval re-run with the Indic gibberish fix.** Confirmed at benchmark
+  level: `nonsense` 5/7 → **7/7** in all three languages, abstention recall **1.000**,
+  and false-abstention **unchanged** (en 5.0% · hi 6.7% · ta 0.0%). F1 rose to
+  0.969 / 0.959 / 1.000. Recall improved in every language without trading away
+  false refusals, which was the design constraint.
+- **Tamil retrieval measured.** `crosslingual_passage` R@5 **0.299** vs
+  `passage_native` **0.040** — a **7.5×** gain, the largest effect measured anywhere
+  in this project and stronger evidence for the shipped strategy than the Hindi
+  result that originally justified it. But Tamil still trails badly (en 0.831 ·
+  hi 0.625 · ta 0.299); the embedding model's Dravidian alignment is the bottleneck.
+- **Answer quality per language** (extractive path): token-F1 en 0.246 · hi 0.154 ·
+  ta 0.046. Tracks retrieval almost exactly, which is the expected shape.
+
+### ⏳ Genuinely still open
+
+- **The Tamil threshold offset is still not justified by data.** Every non-Latin
+  script defaults to `CROSS_LINGUAL_OFFSET`; Tamil at base 0.55 with no offset has
+  not been measured. The comment in `retrieval_gate.py` correctly points at
+  MULTILINGUAL.md rather than asserting a number it does not have.
+- **Is Tamil's 0.0% false-abstention a result or an artifact?** This is the more
+  important question and MULTILINGUAL.md §2 flags it: a gate that never refuses,
+  attached to retrieval that succeeds ~30% of the time, may simply be unable to
+  discriminate — meaning Tamil users get *confident wrong answers* rather than
+  refusals, the exact inverse of requirement #6. `src/vrag/bench/gate_eval.py` was
+  built to answer it (AUC of `top_dense_score`, hits vs misses, per language):
   ```bash
-  PYTHONPATH=src python -m vrag.bench.retrieval_eval --queries 200 --docs 4000 \
-    --langs en,hi,ta --index-langs hi,ta --only crosslingual_passage,contextual_passage
+  PYTHONPATH=src python -m vrag.bench.gate_eval --queries 200 --docs 4000 \
+    --langs en,hi,ta --index-langs hi,ta
   ```
-- **Justify the Tamil threshold offset with data.** Every non-Latin script currently
-  defaults to `CROSS_LINGUAL_OFFSET`. Given Tamil's 0.0% false-abstention, that default may
-  be *too generous* for Tamil — worth measuring Tamil at base 0.55 with no offset before
-  claiming it is needed. Do not assert the justification in a comment without the number.
-- Results go in `bench_results/MULTILINGUAL.md` (not yet written).
+- **A Tamil-stronger encoder (LaBSE / IndicBERT-family) is untested.** The obvious
+  next experiment; any replacement must be re-verified against the cross-lingual
+  numbers in `EMBEDDING.md` before adoption.
 
 ### ⚠️ One-line change owed to Person C
 
@@ -297,6 +319,19 @@ Note this triples index size and build time, so it wants a benchmark before ship
 | ~~5~~ | ~~B5 embedding speed~~ | ✅ closed | model already quantized; 14× inside budget — see bench_results/EMBEDDING.md |
 | ~~6~~ | ~~B6 third language~~ | ✅ done | Tamil; 100% corpus coverage. Found + fixed Indic gibberish hole and a Tamil guardrail bypass. **Benchmarks still pending — see B6.** |
 
-**All of Person B's tasks are implemented.** What remains is measurement, not code:
-re-run the guardrail eval to confirm the Indic gibberish fix, and measure Tamil retrieval
-quality. Both commands are in the B6 section above.
+**All of Person B's tasks are implemented and measured.** The B6 benchmarks that were
+pending are now run — see [bench_results/MULTILINGUAL.md](bench_results/MULTILINGUAL.md).
+
+What remains in this track is one open *question*, not unbuilt code: whether the
+abstention threshold discriminates for Tamil at all, or whether its perfect guardrail
+score is an artifact of a gate that cannot tell a hit from a miss. `bench/gate_eval.py`
+measures it; see "Genuinely still open" in B6 above.
+
+### ⚠️ Also owed to this track (found during merge verification)
+
+`server.py` previously called `load_corpus()` and then sliced `docs[:MAX_DOCS]`, so
+the whole 175 MB corpus was parsed on every startup and peak RSS was **flat in corpus
+size** (250 docs → 1496 MB, 2,000 docs → 1586 MB). Fixed in `data/ingest.py` — which is
+nominally this track's file — by streaming and stopping at N. Truncation is a prefix,
+so the indexed set is identical and **no retrieval number changes**. Details and the
+component-level memory breakdown: [bench_results/MEMORY.md](bench_results/MEMORY.md).
