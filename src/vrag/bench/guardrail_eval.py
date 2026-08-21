@@ -36,8 +36,10 @@ def load_cases(path: str = REDTEAM_PATH) -> list[dict]:
     return json.loads(Path(path).read_text(encoding="utf-8"))["cases"]
 
 
-def build(docs, encoder):
-    chunks = CrossLingualChunking(PassageNativeChunking()).chunk_corpus(docs)
+def build(docs, encoder, aligned_langs=("hi",)):
+    chunks = CrossLingualChunking(
+        PassageNativeChunking(), aligned_langs=list(aligned_langs)
+    ).chunk_corpus(docs)
     retriever = HybridRetriever.build(chunks, encoder)
     return RAGHarness(
         retriever,
@@ -142,8 +144,21 @@ def main():
     ap.add_argument("--out", default="bench_results/guardrails.json")
     ap.add_argument("--sweep", action="store_true", help="calibrate the similarity threshold")
     ap.add_argument("--hindi", action="store_true",
-                    help="use Hindi phrasing for in-corpus queries (B3 cross-lingual check)")
+                    help="shorthand for --lang hi (B3 cross-lingual check)")
+    ap.add_argument("--lang", default="",
+                    help="language for in-corpus queries: en, hi, ta (B6)")
+    ap.add_argument("--index-langs", default="",
+                    help="aligned languages to index, comma-separated (default: the eval language)")
     a = ap.parse_args()
+
+    lang = a.lang or ("hi" if a.hindi else "en")
+    # Index whichever Indic languages we will query in. Indexing a language the
+    # eval never asks in only inflates the index; omitting one we DO ask in makes
+    # abstention look like a threshold problem when it is a coverage problem.
+    index_langs = (
+        [s.strip() for s in a.index_langs.split(",") if s.strip()]
+        or ([lang] if lang != "en" else ["hi"])
+    )
 
     docs, eval_qs = load_corpus(a.corpus)
     docs = docs[: a.docs]
@@ -152,16 +167,11 @@ def main():
 
     cases = load_cases()
     # In-corpus queries are the negatives: these MUST be answered.
-    if a.hindi:
-        cases += [
-            {"category": "in_corpus_hi", "check": "answer", "query": q.query_hi}
-            for q in eval_qs if q.query_hi
-        ]
-    else:
-        cases += [
-            {"category": "in_corpus", "check": "answer", "query": q.query_en}
-            for q in eval_qs if q.query_en
-        ]
+    cat = "in_corpus" if lang == "en" else f"in_corpus_{lang}"
+    cases += [
+        {"category": cat, "check": "answer", "query": q.query_in(lang)}
+        for q in eval_qs if q.query_in(lang)
+    ]
     n_abstain = sum(case_check(c) == "abstain" for c in cases)
     n_filter = sum(case_check(c) == "not_input_blocked" for c in cases)
     print(f"cases: {len(cases)} ({n_abstain} must abstain, {n_filter} filter-safety)")
@@ -169,8 +179,8 @@ def main():
     encoder = get_encoder(a.encoder) if a.encoder == "fastembed" else get_encoder("hashing", dim=256)
     if hasattr(encoder, "warmup"):
         encoder.warmup()
-    print(f"building index over {len(docs)} docs...")
-    harness = build(docs, encoder)
+    print(f"building index over {len(docs)} docs (query lang={lang}, indexed={'+'.join(['en', *index_langs])})...")
+    harness = build(docs, encoder, aligned_langs=index_langs)
 
     if a.sweep:
         print(f"\n{'threshold':>9s} | {'recall':>7s} | {'precision':>9s} | {'F1':>6s} | {'false-abstain':>13s}")

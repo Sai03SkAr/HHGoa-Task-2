@@ -25,6 +25,15 @@ from vrag.chunking.base import Document
 
 DEFAULT_PARQUET = "data/raw/validation/hinval.parquet"
 
+# MSMARCO-XI ships one validation parquet per language, all derived from the same
+# English MS MARCO rows. That shared origin is what makes merging possible: the
+# English passage text is identical across files, so it doubles as the join key.
+LANG_PARQUETS: dict[str, str] = {
+    "hi": "data/raw/validation/hinval.parquet",
+    "mr": "data/raw/validation/marval.parquet",
+    "ta": "data/raw/validation/tamval.parquet",
+}
+
 
 @dataclass
 class EvalQuery:
@@ -38,6 +47,19 @@ class EvalQuery:
     query_type: str
     # doc_ids of passages marked is_selected=1
     relevant_doc_ids: list[str] = field(default_factory=list)
+    # Indic phrasings beyond Hindi, keyed by language code. `query_hi` stays as its
+    # own field so every existing caller and every corpus file written before B6
+    # keeps working unchanged.
+    queries_by_lang: dict[str, str] = field(default_factory=dict)
+    answers_by_lang: dict[str, str] = field(default_factory=dict)
+
+    def query_in(self, lang: str) -> str:
+        """Phrasing in `lang`, or '' if this query was not translated into it."""
+        if lang == "en":
+            return self.query_en
+        if lang == "hi":
+            return self.query_hi or self.queries_by_lang.get("hi", "")
+        return self.queries_by_lang.get(lang, "")
 
     def to_json(self) -> dict:
         return {
@@ -48,6 +70,8 @@ class EvalQuery:
             "answer_hi": self.answer_hi,
             "query_type": self.query_type,
             "relevant_doc_ids": self.relevant_doc_ids,
+            "queries_by_lang": self.queries_by_lang,
+            "answers_by_lang": self.answers_by_lang,
         }
 
     @staticmethod
@@ -81,11 +105,18 @@ def build_corpus(
     parquet_path: str | Path = DEFAULT_PARQUET,
     max_queries: int = 5000,
     out_dir: str | Path = "data/corpus",
+    extra_langs: list[str] | None = None,
+    primary_lang: str = "hi",
 ) -> tuple[list[Document], list[EvalQuery]]:
     """Produce deduplicated documents + labelled eval queries.
 
     Passages are deduplicated by text: MS MARCO reuses passages across queries, and
     indexing duplicates would both inflate the index and corrupt recall metrics.
+
+    `extra_langs` merges additional MSMARCO-XI language files into the SAME
+    documents rather than producing a second corpus. Every language file is a
+    translation of the same English rows, so the English passage text joins them
+    exactly — no alignment heuristics and no duplicate English documents.
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -115,7 +146,12 @@ def build_corpus(
                     text=p_en,
                     lang="en",
                     metadata={
+                        # `aligned_text` is the primary (Hindi) translation and is
+                        # what CrossLingualChunking has always read. `aligned_texts`
+                        # is the multi-language superset added in B6; the singular
+                        # key stays so nothing that predates it has to change.
                         "aligned_text": aligned,
+                        "aligned_texts": {primary_lang: aligned} if aligned else {},
                         "query_type": row.get("query_type", ""),
                         "source_query_id": qid,
                     },
@@ -140,9 +176,68 @@ def build_corpus(
             )
         )
 
+    for lang in extra_langs or []:
+        merge_language(docs_by_text, eval_queries, lang, max_queries=max_queries)
+
     docs = list(docs_by_text.values())
     save_corpus(docs, eval_queries, out_dir)
     return docs, eval_queries
+
+
+def merge_language(
+    docs_by_text: dict[str, Document],
+    eval_queries: list[EvalQuery],
+    lang: str,
+    parquet_path: str | Path | None = None,
+    max_queries: int | None = None,
+) -> dict[str, int]:
+    """Attach one more language's translations to an already-built corpus.
+
+    Joins on English passage text for documents and on `query_id` for queries.
+    Both are exact keys, so a row that fails to join is genuinely absent from the
+    other file rather than mismatched — which is why the returned coverage counts
+    are worth printing instead of assuming 100%.
+
+    Mutates `docs_by_text` and `eval_queries` in place. Returns coverage stats.
+    """
+    path = Path(parquet_path or LANG_PARQUETS.get(lang, ""))
+    if not path or not path.exists():
+        raise FileNotFoundError(
+            f"No parquet for language {lang!r} at {path}. "
+            f"Known languages: {sorted(LANG_PARQUETS)}"
+        )
+
+    queries_by_id = {q.query_id: q for q in eval_queries}
+    stats = {"rows": 0, "docs_matched": 0, "queries_matched": 0}
+
+    for row in iter_rows(path, limit=max_queries):
+        stats["rows"] += 1
+        passages = row.get("passages") or {}
+        eng = passages.get("English_passages") or []
+        trans = passages.get("Translated_passages") or []
+        for i, p_en in enumerate(eng):
+            doc = docs_by_text.get(str(p_en or "").strip())
+            if doc is None:
+                continue
+            aligned = str(trans[i]).strip() if i < len(trans) and trans[i] else ""
+            if not aligned:
+                continue
+            # `metadata` is a plain dict on a pydantic model, so mutate the nested
+            # dict explicitly rather than relying on assignment to propagate.
+            doc.metadata.setdefault("aligned_texts", {})[lang] = aligned
+            stats["docs_matched"] += 1
+
+        q = queries_by_id.get(str(row.get("query_id", "")))
+        if q is not None:
+            q_text = _clean(row.get("query"))
+            if q_text:
+                q.queries_by_lang[lang] = q_text
+                stats["queries_matched"] += 1
+            a_text = str(row.get("Answer") or "").strip()
+            if a_text:
+                q.answers_by_lang[lang] = a_text
+
+    return stats
 
 
 def save_corpus(docs: list[Document], queries: list[EvalQuery], out_dir: str | Path) -> None:
@@ -178,8 +273,18 @@ if __name__ == "__main__":
     ap.add_argument("--parquet", default=DEFAULT_PARQUET)
     ap.add_argument("--max-queries", type=int, default=5000)
     ap.add_argument("--out", default="data/corpus")
+    ap.add_argument(
+        "--extra-langs",
+        default="",
+        help=f"comma-separated extra languages to merge in, from {sorted(LANG_PARQUETS)}",
+    )
     a = ap.parse_args()
-    docs, qs = build_corpus(a.parquet, a.max_queries, a.out)
+    extra = [s.strip() for s in a.extra_langs.split(",") if s.strip()]
+    docs, qs = build_corpus(a.parquet, a.max_queries, a.out, extra_langs=extra)
     print(f"docs={len(docs)}  eval_queries={len(qs)}")
     if qs:
         print(f"avg relevant/query={sum(len(q.relevant_doc_ids) for q in qs)/len(qs):.2f}")
+    for lang in extra:
+        n_docs = sum(1 for d in docs if d.metadata.get("aligned_texts", {}).get(lang))
+        n_qs = sum(1 for q in qs if q.queries_by_lang.get(lang))
+        print(f"  {lang}: {n_docs}/{len(docs)} docs translated, {n_qs}/{len(qs)} queries translated")

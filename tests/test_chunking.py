@@ -14,6 +14,7 @@ from vrag.chunking.strategies import (
 
 EN = "Paris is the capital of France. It has a population of two million. The Eiffel Tower is there. Cooking pasta requires boiling water first."
 HI = "भारत की राजधानी नई दिल्ली है। यह एक बड़ा शहर है। यहाँ बहुत लोग रहते हैं।"
+TA = "இந்தியாவின் தலைநகரம் புது தில்லி. இது ஒரு பெரிய நகரம். இங்கு பலர் வாழ்கின்றனர்."
 
 
 def doc(text=EN, **md):
@@ -179,6 +180,50 @@ class TestCrossLingual:
     def test_missing_alignment_degrades_gracefully(self):
         c = CrossLingualChunking(PassageNativeChunking()).chunk(doc())
         assert len(c) == 1
+
+
+class TestCrossLingualMultiLanguage:
+    """B6: the decorator indexes N aligned languages, not just Hindi."""
+
+    def test_indexes_three_languages(self):
+        d = Document(doc_id="d1", text=EN, lang="en",
+                     metadata={"aligned_texts": {"hi": HI, "ta": TA}})
+        c = CrossLingualChunking(
+            PassageNativeChunking(), aligned_langs=["hi", "ta"]
+        ).chunk(d)
+        assert {x.lang for x in c} == {"en", "hi", "ta"}
+        # One family, so fusion can still collapse it to a single top-k slot.
+        assert {x.metadata["align_group"] for x in c} == {"d1"}
+
+    def test_only_requested_languages_are_indexed(self):
+        """Index size scales linearly with aligned languages, so indexing one the
+        eval never queries is pure cost."""
+        d = Document(doc_id="d1", text=EN,
+                     metadata={"aligned_texts": {"hi": HI, "ta": TA}})
+        c = CrossLingualChunking(PassageNativeChunking(), aligned_langs=["ta"]).chunk(d)
+        assert {x.lang for x in c} == {"en", "ta"}
+
+    def test_legacy_aligned_text_still_works(self):
+        """Corpora built before B6 have `aligned_text` and no `aligned_texts`.
+        Reading only the new key would silently drop the Hindi half of the index
+        and quietly undo the +36% Hindi recall the decorator exists for."""
+        d = Document(doc_id="d1", text=EN, metadata={"aligned_text": HI})
+        c = CrossLingualChunking(PassageNativeChunking()).chunk(d)
+        assert {x.lang for x in c} == {"en", "hi"}
+
+    def test_missing_language_is_skipped_not_faked(self):
+        d = Document(doc_id="d1", text=EN, metadata={"aligned_texts": {"hi": HI}})
+        c = CrossLingualChunking(
+            PassageNativeChunking(), aligned_langs=["hi", "ta"]
+        ).chunk(d)
+        assert {x.lang for x in c} == {"en", "hi"}
+
+    def test_tamil_survives_sentence_splitting(self):
+        """Tamil ends sentences with '.', not the danda, but shares the Indic block.
+        A splitter that assumed danda-or-nothing would return one giant sentence."""
+        d = Document(doc_id="d1", text=TA, lang="ta")
+        assert len(split_sentences(TA)) >= 2
+        assert CrossLingualChunking(SentenceWindowChunking(1)).chunk(d)
 
 
 class TestAllStrategiesShareInvariants:

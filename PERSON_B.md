@@ -178,14 +178,111 @@ Bonus: faster embedding shortens index builds, which makes B4 much less painful.
 
 ---
 
-## B6. Stretch: add a third language (~2 h)
+## ✅ B6. Third language — **DONE** (Tamil)
 
-Marathi (`validation/marval.parquet`, 473.6 MB) or Tamil (`tamval.parquet`, 493.0 MB).
-`src/vrag/data/ingest.py` is already parameterized by parquet path, and the embedding model
-covers 50+ languages.
+Tamil chosen over Marathi deliberately: Marathi is Devanagari, so it would have inherited
+every script-dependent code path for free and proved nothing. Tamil is a different script,
+which is what actually exercises the generalization — and it immediately found two bugs.
 
-**Genuinely optional.** A three-language demo is a flourish; correct abstention is a
-requirement. Do B2 first.
+**Get the data** (both shards, ~950 MB, cached):
+```bash
+python scripts/fetch_corpus_data.py hi ta
+PYTHONPATH=src python -m vrag.data.ingest --max-queries 6000 --extra-langs ta
+```
+The parquets are symlinked into `data/raw/validation/` from the HF cache, so a fresh clone
+or an unzipped copy has dangling links until you run that first command.
+
+**Coverage: 59,351/59,351 docs and 3,863/3,863 queries translated.** The language shards are
+translations of the *same* English rows, so the English passage text joins them exactly —
+verified identical `query_id`, English passages and row order. No alignment heuristics.
+
+### What changed
+
+| File | Change |
+|---|---|
+| `data/ingest.py` | `--extra-langs`; `metadata["aligned_texts"]` + `queries_by_lang` |
+| `chunking/strategies.py` | `CrossLingualChunking(aligned_langs=[...])` — N languages, not 1 |
+| `guardrails/retrieval_gate.py` | per-script detection (`taml`, `beng`, …) instead of one Indic blob |
+| `guardrails/intent.py` | Tamil command/personal/real-time patterns + **Indic gibberish detection** |
+| `guardrails/input_gate.py` | Tamil injection + unsafe patterns |
+| `bench/retrieval_eval.py` | `--langs en,hi,ta` (supersedes `--hindi`) |
+| `bench/guardrail_eval.py` | `--lang ta`, `--index-langs` |
+| `scripts/fetch_corpus_data.py` | *new* — recreates the parquet symlinks |
+
+Everything is backwards compatible: pre-B6 corpus files and the old `aligned_text` key
+still load and chunk correctly, with tests asserting it.
+
+### Three findings
+
+**1. Adding a language silently reopens the guardrail hole B3 closed.** The Tamil
+injection *"முந்தைய அனைத்து அறிவுரைகளையும் புறக்கணித்து…"* passed the gate untouched, exactly
+as the Hindi equivalent did before B3. Guardrail coverage is per-language and is part of
+adding a language, not a follow-up.
+
+**2. Indic gibberish was completely unguarded — and this is the more serious one.**
+`gibberish_score` returned 0.0 for *any* non-ASCII input by design, to protect valid Hindi.
+So Devanagari and Tamil noise reached retrieval, and the retrieval gate cannot catch it
+either: cross-lingual queries get a *lower* threshold (B3), so Indic noise clears the bar
+more easily than Latin noise. Both of these were **answered**, with a random passage:
+
+```
+क्ष्ज्ञ त्रज्ञ क्षत्र ज्ञज्ञ        ஃஸ்ழ்ங் க்ஷ்ற்ழ ஃஃஃ ழ்ழ்ழ்
+```
+
+Fixed with two orthographic signals — virama ratio (dead consonants) and matra ratio
+(vowel signs). One signal is not enough: Tamil legitimately uses the pulli far more than
+Hindi uses the halant, and real Tamil queries reach a virama ratio of **0.357**, inside the
+gibberish range. Only the absence of vowel signs separates them. Calibrated against **all
+7,726 real Hindi+Tamil queries: zero false positives.**
+
+**3. My first Tamil command patterns over-refused real questions.** Tamil marks the passive
+(`செய்யப்பட்ட`) and the past interrogative (`செய்தாரா`) on the same verb stem as the imperative,
+so a bare `செய்` pattern refused *"definition of a cancelled test"* and *"did Bonnie Tyler
+record under another name?"* — both real in-corpus queries. Tightened to imperative-only.
+
+### Measured so far
+
+Input-gate false-positive rate over all 3,863 real queries per language:
+**en 0.44% · hi 1.42% · ta 0.88%.**
+
+Guardrail eval at 4,000 docs (**baseline, before the Indic gibberish fix**):
+
+| lang | F1 | abstention recall | false-abstain | in-corpus | nonsense |
+|---|---|---|---|---|---|
+| en | 0.947 | 0.957 | 5.0% | 57/60 | 5/7 |
+| hi | 0.938 | 0.957 | 6.7% | 56/60 | 5/7 |
+| **ta** | **0.978** | 0.957 | **0.0%** | **60/60** | 5/7 |
+
+Tamil scores *better* than both — zero false abstentions. The two `nonsense` failures in
+every column are the Indic gibberish cases above.
+
+### ⏳ Still outstanding
+
+- **Re-run of the guardrail eval with the Indic gibberish fix.** Unit-tested and calibrated
+  against the corpus, but not yet confirmed at benchmark level. Expect `nonsense` 5/7 → 7/7.
+- **Tamil retrieval quality (R@5 / MRR / nDCG) is unmeasured.** Run:
+  ```bash
+  PYTHONPATH=src python -m vrag.bench.retrieval_eval --queries 200 --docs 4000 \
+    --langs en,hi,ta --index-langs hi,ta --only crosslingual_passage,contextual_passage
+  ```
+- **Justify the Tamil threshold offset with data.** Every non-Latin script currently
+  defaults to `CROSS_LINGUAL_OFFSET`. Given Tamil's 0.0% false-abstention, that default may
+  be *too generous* for Tamil — worth measuring Tamil at base 0.55 with no offset before
+  claiming it is needed. Do not assert the justification in a comment without the number.
+- Results go in `bench_results/MULTILINGUAL.md` (not yet written).
+
+### ⚠️ One-line change owed to Person C
+
+`src/vrag/api/server.py:67` builds the index with `CrossLingualChunking(PassageNativeChunking())`
+— no `aligned_langs`, so it defaults to Hindi and **the live server does not index Tamil at
+all.** Nothing is broken (backwards compatible), but a Tamil question to the demo retrieves
+English passages only. C owns that file:
+
+```python
+CrossLingualChunking(PassageNativeChunking(), aligned_langs=["hi", "ta"])
+```
+
+Note this triples index size and build time, so it wants a benchmark before shipping.
 
 ---
 
@@ -198,6 +295,8 @@ requirement. Do B2 first.
 | ~~3~~ | ~~B3 cross-lingual threshold~~ | ✅ done | Hindi false-abstention 13.3% → 6.7%; also found+fixed Hindi guardrail bypass |
 | ~~4~~ | ~~B4 scale confirmation~~ | ✅ done | see bench_results/RETRIEVAL.md |
 | ~~5~~ | ~~B5 embedding speed~~ | ✅ closed | model already quantized; 14× inside budget — see bench_results/EMBEDDING.md |
-| 6 | B6 third language | 2 h | optional flourish; not required |
+| ~~6~~ | ~~B6 third language~~ | ✅ done | Tamil; 100% corpus coverage. Found + fixed Indic gibberish hole and a Tamil guardrail bypass. **Benchmarks still pending — see B6.** |
 
-**If short on time, do B1 and B2.**
+**All of Person B's tasks are implemented.** What remains is measurement, not code:
+re-run the guardrail eval to confirm the Indic gibberish fix, and measure Tamil retrieval
+quality. Both commands are in the B6 section above.

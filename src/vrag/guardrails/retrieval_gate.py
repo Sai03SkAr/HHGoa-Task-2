@@ -74,19 +74,64 @@ CROSS_LINGUAL_OFFSET = -0.04
 # Tamil or Bengali later inherits this treatment automatically.
 _INDIC_RE = re.compile(r"[\u0900-\u0D7F]")
 
+# B6: the block above is *one* range covering nine scripts, which was fine while
+# Hindi was the only Indic language but reported Tamil as "deva" in refusal
+# messages - a wrong label in the one string a user actually reads. The per-script
+# ranges below name the script correctly; the offset table decides what to do with
+# the name. Ordered as in Unicode, one contiguous range each.
+_SCRIPT_RANGES: tuple[tuple[str, str], ...] = (
+    ("deva", r"\u0900-\u097F"),  # Hindi, Marathi
+    ("beng", r"\u0980-\u09FF"),
+    ("guru", r"\u0A00-\u0A7F"),
+    ("gujr", r"\u0A80-\u0AFF"),
+    ("orya", r"\u0B00-\u0B7F"),
+    ("taml", r"\u0B80-\u0BFF"),  # Tamil
+    ("telu", r"\u0C00-\u0C7F"),
+    ("knda", r"\u0C80-\u0CFF"),
+    ("mlym", r"\u0D00-\u0D7F"),
+)
+_SCRIPT_RES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (name, re.compile(f"[{rng}]")) for name, rng in _SCRIPT_RANGES
+)
+
+# Per-script threshold offsets, still expressed relative to MIN_DENSE_SCORE so the
+# calibration sweep moves every language together (see the note above).
+#
+# Every non-Latin script defaults to CROSS_LINGUAL_OFFSET rather than to 0.0. The
+# failure mode being avoided is a newly-added language silently inheriting the
+# *English* threshold and over-refusing - the exact bug B3 fixed for Hindi, which
+# would otherwise have to be rediscovered once per language.
+#
+# See bench_results/MULTILINGUAL.md for the per-script false-abstention measurements
+# that justify (or qualify) this default for Tamil specifically.
+SCRIPT_OFFSETS: dict[str, float] = {"latin": 0.0}
+
 
 def detect_script(text: str) -> str:
-    """'deva' if the query contains Indic characters, else 'latin'.
+    """Name the script of a query: 'deva', 'taml', ... or 'latin'.
 
     Presence rather than majority: a code-mixed query with any Indic content still
-    has to bridge the cross-lingual gap, so it should get the cross-lingual threshold.
+    has to bridge the cross-lingual gap, so it should get the cross-lingual
+    threshold. First matching range wins, which for a genuinely mixed-script query
+    is arbitrary but harmless - every Indic script carries the same offset.
     """
-    return "deva" if _INDIC_RE.search(text or "") else "latin"
+    text = text or ""
+    for name, pattern in _SCRIPT_RES:
+        if pattern.search(text):
+            return name
+    return "latin"
+
+
+def offset_for_script(script: str) -> float:
+    """Any non-Latin script is cross-lingual against an English-anchored corpus."""
+    if script in SCRIPT_OFFSETS:
+        return SCRIPT_OFFSETS[script]
+    return CROSS_LINGUAL_OFFSET if script != "latin" else 0.0
 
 
 def threshold_for(text: str, base: float | None = None) -> float:
     base = MIN_DENSE_SCORE if base is None else base
-    return base + CROSS_LINGUAL_OFFSET if detect_script(text) == "deva" else base
+    return base + offset_for_script(detect_script(text))
 
 
 def check_retrieval_confidence(

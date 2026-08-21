@@ -354,22 +354,49 @@ class ContextualChunking(ChunkingStrategy):
 
 
 class CrossLingualChunking(ChunkingStrategy):
-    """Index a passage in both languages under a shared parent doc id.
+    """Index a passage in every available language under a shared parent doc id.
 
-    MSMARCO-XI ships every passage as an aligned English/Indic pair. Indexing
-    both lets a Hindi question surface English evidence and vice versa; the shared
-    `align_group` lets the fusion layer collapse the pair so one passage cannot
-    occupy two slots in the top-k.
+    MSMARCO-XI ships every passage as aligned English/Indic pairs. Indexing them
+    together lets a Hindi (or Tamil) question surface English evidence and vice
+    versa; the shared `align_group` lets the fusion layer collapse the family so
+    one passage cannot occupy several slots in the top-k.
 
-    Expects the translated variant at metadata["aligned_text"].
+    Reads translations from metadata["aligned_texts"] — a `{lang: text}` mapping —
+    and falls back to the single metadata["aligned_text"] written before B6, so a
+    corpus built by an older ingest still chunks correctly.
+
+    Index size grows linearly with the number of aligned languages: 2x for
+    English+Hindi, 3x for English+Hindi+Tamil. That is the cost of the +36% Hindi
+    recall this decorator buys, so pass only the languages you will actually query.
     """
 
     name = "cross_lingual"
 
-    def __init__(self, base: ChunkingStrategy, aligned_lang: str = "hi"):
+    def __init__(
+        self,
+        base: ChunkingStrategy,
+        aligned_lang: str = "hi",
+        aligned_langs: list[str] | tuple[str, ...] | None = None,
+    ):
         self.base = base
-        self.aligned_lang = aligned_lang
+        # Single-language callers keep using `aligned_lang`; multi-language ones
+        # pass `aligned_langs`. Keeping both avoids touching every existing site.
+        self.aligned_langs: tuple[str, ...] = (
+            tuple(aligned_langs) if aligned_langs else (aligned_lang,)
+        )
+        self.aligned_lang = self.aligned_langs[0]
         self.name = f"crosslingual_{base.name}"
+
+    def _translations(self, doc: Document) -> list[tuple[str, str]]:
+        """(lang, text) pairs to index alongside the English original."""
+        available: dict[str, str] = {}
+        legacy = doc.metadata.get("aligned_text")
+        if legacy and str(legacy).strip():
+            available[self.aligned_langs[0]] = str(legacy)
+        for lang, text in (doc.metadata.get("aligned_texts") or {}).items():
+            if text and str(text).strip():
+                available[lang] = str(text)
+        return [(l, available[l]) for l in self.aligned_langs if l in available]
 
     def chunk(self, doc: Document) -> list[Chunk]:
         out: list[Chunk] = []
@@ -382,20 +409,23 @@ class CrossLingualChunking(ChunkingStrategy):
                     }
                 )
             )
-        aligned = doc.metadata.get("aligned_text")
-        if aligned and str(aligned).strip():
+        for lang, aligned in self._translations(doc):
             alt = Document(
-                doc_id=f"{doc.doc_id}~{self.aligned_lang}",
-                text=str(aligned),
-                lang=self.aligned_lang,
-                metadata={k: v for k, v in doc.metadata.items() if k != "aligned_text"},
+                doc_id=f"{doc.doc_id}~{lang}",
+                text=aligned,
+                lang=lang,
+                metadata={
+                    k: v
+                    for k, v in doc.metadata.items()
+                    if k not in ("aligned_text", "aligned_texts")
+                },
             )
             for c in self.base.chunk(alt):
                 out.append(
                     c.model_copy(
                         update={
                             "strategy": self.name,
-                            "lang": self.aligned_lang,
+                            "lang": lang,
                             "metadata": {**c.metadata, "align_group": doc.doc_id},
                         }
                     )

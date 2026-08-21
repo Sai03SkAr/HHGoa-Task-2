@@ -34,8 +34,9 @@ def base_doc_id(doc_id: str) -> str:
     return doc_id.split("~", 1)[0]
 
 
-def build_strategies(encoder) -> dict[str, ChunkingStrategy]:
+def build_strategies(encoder, aligned_langs: list[str] | None = None) -> dict[str, ChunkingStrategy]:
     """The strategy matrix. Decorators compose over bases rather than duplicating them."""
+    aligned_langs = aligned_langs or ["hi"]
     return {
         "passage_native": PassageNativeChunking(),
         "fixed_256_64": FixedSizeChunking(size=256, overlap=64),
@@ -45,19 +46,21 @@ def build_strategies(encoder) -> dict[str, ChunkingStrategy]:
         "proposition": PropositionChunking(min_words=5),
         "contextual_passage": ContextualChunking(PassageNativeChunking()),
         "contextual_sentwin": ContextualChunking(SentenceWindowChunking(window=2)),
-        "crosslingual_passage": CrossLingualChunking(PassageNativeChunking()),
+        "crosslingual_passage": CrossLingualChunking(
+            PassageNativeChunking(), aligned_langs=aligned_langs
+        ),
         # The bake-off winners optimize different languages: contextual wins
         # English, cross-lingual wins Hindi. Because both are decorators, the
         # combination is a composition rather than a tenth implementation.
         "contextual_crosslingual": ContextualChunking(
-            CrossLingualChunking(PassageNativeChunking())
+            CrossLingualChunking(PassageNativeChunking(), aligned_langs=aligned_langs)
         ),
         # Decorator ORDER matters. Outer-contextual computes one English header
         # and prepends it to the Hindi text too, diluting the Hindi embedding.
         # Outer-crosslingual applies contextual to each language's own document,
         # so each chunk gets a header in its own language.
         "crosslingual_contextual": CrossLingualChunking(
-            ContextualChunking(PassageNativeChunking())
+            ContextualChunking(PassageNativeChunking()), aligned_langs=aligned_langs
         ),
     }
 
@@ -92,7 +95,11 @@ def evaluate_strategy(
     use_hindi_queries: bool = False,
     mode: str = "hybrid",
     prebuilt=None,
+    lang: str | None = None,
 ) -> dict:
+    # `use_hindi_queries` predates B6's multi-language support; `lang` supersedes it
+    # and wins when both are given.
+    lang = lang or ("hi" if use_hindi_queries else "en")
     if prebuilt is None:
         retriever, n_chunks, chunk_ms, build_ms = build_once(name, strategy, docs, encoder, mode)
     else:
@@ -101,7 +108,7 @@ def evaluate_strategy(
     r1 = r5 = r20 = mrr = ndcg = hit5 = 0.0
     latencies: list[float] = []
     for q in queries:
-        query_text = q.query_hi if use_hindi_queries else q.query_en
+        query_text = q.query_in(lang)
         if not query_text:
             continue
         relevant = set(q.relevant_doc_ids)
@@ -123,12 +130,12 @@ def evaluate_strategy(
         mrr += reciprocal_rank(doc_ids, relevant, 10)
         ndcg += ndcg_at_k(doc_ids, relevant, 10)
 
-    n = max(len([q for q in queries if (q.query_hi if use_hindi_queries else q.query_en)]), 1)
+    n = max(len([q for q in queries if q.query_in(lang)]), 1)
     lat = summarize_latencies(latencies)
     return {
         "strategy": name,
         "mode": mode,
-        "lang": "hi" if use_hindi_queries else "en",
+        "lang": lang,
         "n_chunks": n_chunks,
         "recall@1": r1 / n,
         "recall@5": r5 / n,
@@ -170,9 +177,21 @@ def main():
     ap.add_argument("--corpus", default="data/corpus")
     ap.add_argument("--out", default="bench_results/retrieval.json")
     ap.add_argument("--modes", default="hybrid")
-    ap.add_argument("--hindi", action="store_true", help="also evaluate Hindi queries")
+    ap.add_argument("--hindi", action="store_true", help="shorthand for --langs en,hi")
+    ap.add_argument("--langs", default="",
+                    help="comma-separated query languages to evaluate, e.g. en,hi,ta (B6)")
+    ap.add_argument("--index-langs", default="",
+                    help="aligned languages the cross-lingual strategies index "
+                         "(default: every non-English query language)")
     ap.add_argument("--only", default="", help="comma-separated strategy subset")
     a = ap.parse_args()
+
+    langs = [s.strip() for s in a.langs.split(",") if s.strip()] or (
+        ["en", "hi"] if a.hindi else ["en"]
+    )
+    index_langs = [s.strip() for s in a.index_langs.split(",") if s.strip()] or (
+        [l for l in langs if l != "en"] or ["hi"]
+    )
 
     docs, queries = load_corpus(a.corpus)
     if a.docs:
@@ -180,30 +199,37 @@ def main():
         keep = {d.doc_id for d in docs}
         queries = [q for q in queries if set(q.relevant_doc_ids) & keep]
     queries = queries[: a.queries]
-    print(f"corpus: {len(docs)} docs | eval queries: {len(queries)} | encoder={a.encoder}")
+    print(
+        f"corpus: {len(docs)} docs | eval queries: {len(queries)} | encoder={a.encoder} | "
+        f"query langs={','.join(langs)} | indexed={','.join(['en', *index_langs])}"
+    )
+    for lg in langs:
+        have = sum(1 for q in queries if q.query_in(lg))
+        if have < len(queries):
+            print(f"  ! only {have}/{len(queries)} queries have a {lg} phrasing "
+                  f"- rebuild the corpus with --extra-langs {lg}")
 
     encoder = get_encoder(a.encoder) if a.encoder == "fastembed" else get_encoder("hashing", dim=256)
     if hasattr(encoder, "warmup"):
         print("warming encoder...")
         encoder.warmup()
 
-    strategies = build_strategies(encoder)
+    strategies = build_strategies(encoder, aligned_langs=index_langs)
     if a.only:
         want = {s.strip() for s in a.only.split(",")}
         strategies = {k: v for k, v in strategies.items() if k in want}
 
     rows: list[dict] = []
-    langs = [False, True] if a.hindi else [False]
     for mode in [m.strip() for m in a.modes.split(",")]:
         for name, strat in strategies.items():
             t0 = time.perf_counter()
             prebuilt = build_once(name, strat, docs, encoder, mode)
             print(f"  [{name}] indexed {prebuilt[1]} chunks in {time.perf_counter()-t0:.0f}s", flush=True)
-            for use_hi in langs:
+            for lg in langs:
                 t1 = time.perf_counter()
                 r = evaluate_strategy(
                     name, strat, docs, queries, encoder,
-                    use_hindi_queries=use_hi, mode=mode, prebuilt=prebuilt,
+                    lang=lg, mode=mode, prebuilt=prebuilt,
                 )
                 rows.append(r)
                 print(
