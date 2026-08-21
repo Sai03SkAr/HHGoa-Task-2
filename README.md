@@ -12,7 +12,7 @@ explicit refusal when the system shouldn't answer.
 ```bash
 uv venv --python 3.12 .venv
 uv pip install pydantic pytest fastapi uvicorn httpx numpy hnswlib fastembed datasets python-multipart
-PYTHONPATH=src .venv/bin/python -m pytest tests/     # 423 tests, fully offline, ~1s
+PYTHONPATH=src .venv/bin/python -m pytest tests/     # 409 tests, fully offline, ~1s
 ```
 
 Build the corpus — the parquet symlinks are machine-specific and untracked:
@@ -79,7 +79,7 @@ We hit <200ms on the core RAG window (transcript → first token), measure retri
 category — injection, unsafe, out-of-corpus, nonsense — is caught **100% in all three
 languages**. That is the easy half. The hard half is a *legitimate* question whose
 answer retrieval failed to find, and there we measured the abstention signal as AUC and
-found it **weak in English (0.613), weak in Hindi (0.672), and below chance in Tamil
+found it **weak in English (0.616), weak in Hindi (0.679), and below chance in Tamil
 (0.489)** — meaning 70% of Tamil questions get a confident wrong answer instead of a
 refusal. The cause is the same cross-lingual indexing that gave Tamil a 7.5× retrieval
 gain: it makes every Tamil comparison same-language, so similarity stops carrying

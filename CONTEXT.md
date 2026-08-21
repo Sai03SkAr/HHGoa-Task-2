@@ -288,7 +288,7 @@ MAX_DOCS=4000 PYTHONPATH=src .venv/bin/python -m uvicorn vrag.api.server:app --p
 
 ## 8. Current state (Aug 21, branch `sai` — A + B + C all merged)
 
-**423 tests passing, zero failing.** Everything runs offline in ~1s.
+**409 tests passing, zero failing.** Everything runs offline in ~1s.
 
 | Requirement | State |
 |---|---|
@@ -313,8 +313,8 @@ AUC (0.5 = noise):
 
 | lang | AUC | abstains on a miss |
 |---|---|---|
-| en | 0.613 | 19.4% |
-| hi | 0.672 | 5.6% |
+| en | 0.616 | 18.9% |
+| hi | 0.679 | 5.6% |
 | **ta** | **0.489** | **0.0%** |
 
 **Tamil is below chance.** Its lowest-scoring miss (0.5638) outranks its lowest-scoring

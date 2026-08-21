@@ -229,9 +229,9 @@ PYTHONPATH=src python -m vrag.bench.gate_eval --queries 200 --docs 4000 \
 
 | lang | thr | hit@5 | **AUC** | verdict | hit median | miss median | gap | abstains on hit | **abstains on miss** |
 |---|---|---|---|---|---|---|---|---|---|
-| en | 0.55 | 0.820 | **0.613** | very weak | 0.775 | 0.749 | +0.026 | 2.4% | **19.4%** |
-| hi | 0.51 | 0.645 | **0.672** | weak | 0.739 | 0.667 | +0.072 | 1.6% | **5.6%** |
-| **ta** | 0.51 | 0.300 | **0.489** | **none — arbitrary** | 0.822 | 0.825 | **−0.003** | 0.0% | **0.0%** |
+| en | 0.55 | 0.815 | **0.616** | very weak | 0.775 | 0.716 | +0.059 | 2.5% | **18.9%** |
+| hi | 0.51 | 0.640 | **0.679** | weak | 0.740 | 0.667 | +0.073 | 1.6% | **5.6%** |
+| **ta** | 0.51 | 0.300 | **0.489** | **none — arbitrary** | 0.824 | 0.825 | **−0.001** | 0.0% | **0.0%** |
 
 ### Tamil: the threshold cannot fire, and could not be made to
 
@@ -239,7 +239,7 @@ Three facts, each sufficient on its own:
 
 1. **AUC 0.489 is below chance.** The score carries no information about whether
    retrieval succeeded. Tamil misses score *marginally higher* than Tamil hits
-   (mean 0.8144 vs 0.8113; median 0.825 vs 0.822).
+   (mean 0.8150 vs 0.8113; median 0.8250 vs 0.8241).
 2. **The distributions do not merely overlap — they coincide.** The lowest-scoring
    Tamil *miss* is **0.5638**, higher than the lowest-scoring Tamil *hit* (**0.5586**).
    With a threshold of 0.51, every one of the 200 queries clears the bar. **No Tamil
@@ -268,9 +268,9 @@ retrieval benchmark alone would never have shown the second one.
 
 ### English and Hindi are weak too — read the 100% claims accordingly
 
-Hindi AUC 0.672 and English 0.613 are "weak" and "very weak", not good. The gate does
-carry real signal in both — English abstains on 19.4% of misses versus 2.4% of hits, an
-8× ratio, and Hindi 5.6% versus 1.6%, 3.6× — so it is directionally correct and worth
+Hindi AUC 0.679 and English 0.616 are "weak" and "very weak", not good. The gate does
+carry real signal in both — English abstains on 18.9% of misses versus 2.5% of hits, a
+7.7× ratio, and Hindi 5.6% versus 1.6%, 3.6× — so it is directionally correct and worth
 having. But it is a coarse filter, not a reliable answerability check.
 
 This qualifies, and should be read alongside, the headline guardrail numbers in §2.

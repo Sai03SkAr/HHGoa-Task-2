@@ -63,7 +63,7 @@ more impressive one:
 
 > *"Adversarial inputs — injection, unsafe, out-of-corpus, gibberish — are caught 100%
 > in all three languages. We then measured whether the gate can catch a legitimate
-> question that retrieval simply failed to answer, and it's weak: AUC 0.61 in English,
+> question that retrieval simply failed to answer, and it's weak: AUC 0.62 in English,
 > 0.67 in Hindi, and 0.49 — below chance — in Tamil. The same cross-lingual indexing
 > that gave Tamil a 7.5× retrieval gain destroyed its ability to refuse."*
 
@@ -72,7 +72,7 @@ suspiciously perfect table. Detail: [bench_results/MULTILINGUAL.md §4](bench_re
 
 ## Before freezing
 
-- [x] `pytest tests/` green — **423 passing, 0 failing** (Aug 21)
+- [x] `pytest tests/` green — **409 passing, 0 failing** (Aug 21)
 - [x] `.env` not committed; no keys in history — verified clean
 - [x] Public HTTPS URL verified end to end: all endpoints 200, all guardrail categories
       refusing, core RAG 12–27 ms at the full 4,000 docs

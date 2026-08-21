@@ -1,7 +1,7 @@
 # Progress Tracker
 
 **Last updated:** Aug 21, 2026 · branch `sai` (Person A `johniton` + Person B + Person C `sai-person-c` all merged)
-**Test status: 423 passing, 0 failing**, fully offline, ~1s
+**Test status: 409 passing, 0 failing**, fully offline, ~1s
 
 Read this file first if you are picking up the project. It records what is done,
 what is proven by measurement, what is broken, and what is left.
@@ -15,7 +15,7 @@ Companion docs: [CONTEXT.md](CONTEXT.md) (pick it up cold) · [plan.md](plan.md)
 ```bash
 uv venv --python 3.12 .venv
 uv pip install pydantic pytest fastapi uvicorn httpx numpy hnswlib fastembed datasets python-multipart
-PYTHONPATH=src .venv/bin/python -m pytest tests/     # 423 tests, offline, ~1s
+PYTHONPATH=src .venv/bin/python -m pytest tests/     # 409 tests, offline, ~1s
 ```
 
 Build the corpus (the parquet symlinks are machine-specific and untracked):
@@ -48,7 +48,7 @@ Run on a **public HTTPS URL** (needs `brew install cloudflared`, no account, no 
 | 3 | < 200ms | 🟢 **PASS on the core clock** | core RAG P50 **14.3 ms** / P70 16.7 / P100 172.6. Scope is stated explicitly, never as a bare number — [docs/LATENCY.md](docs/LATENCY.md). **Real-LLM number still unmeasured** (no key). |
 | 4 | P50/P70/P100 | 🟢 **done** | per-stage, cold+warm, 200 queries; live `/latency` from persisted traces |
 | 5 | Harness | 🟢 **done** | typed stages, retry, circuit breaker, real Groq→Cerebras→extractive chain, tool loop, SSE streaming, JSONL trace persistence |
-| 6 | Guardrails | 🟡 **strong on adversarial, weak on retrieval failure** | injection/unsafe/out-of-corpus/nonsense **100% in en+hi+ta**. But abstention on *genuine retrieval failure* is weak (en AUC 0.613, hi 0.672) and **non-functional in Tamil (0.489, below chance)** — [MULTILINGUAL.md §4](bench_results/MULTILINGUAL.md). See §5. |
+| 6 | Guardrails | 🟡 **strong on adversarial, weak on retrieval failure** | injection/unsafe/out-of-corpus/nonsense **100% in en+hi+ta**. But abstention on *genuine retrieval failure* is weak (en AUC 0.616, hi 0.679) and **non-functional in Tamil (0.489, below chance)** — [MULTILINGUAL.md §4](bench_results/MULTILINGUAL.md). See §5. |
 
 Legend: 🟢 done · 🟡 partial/qualified · 🔴 not started
 
@@ -61,7 +61,7 @@ running the merged system, not only the suite:
 
 | Check | Result |
 |---|---|
-| Full test suite | ✅ 423 passing, 0 failing |
+| Full test suite | ✅ 409 passing, 0 failing |
 | Server boot, 3-language index | ✅ `{"ready":true,"languages":["en","hi","ta"]}` |
 | `/ask` English · Hindi · Tamil | ✅ all answer; Tamil retrieves a weak passage (expected, R@5 0.299) |
 | Guardrails: injection ×3 langs | ✅ all refused, `reason=injection` |
@@ -157,8 +157,8 @@ separates retrieval hits from misses, per language, as AUC (0.5 = noise):
 
 | lang | AUC | abstains on miss | reading |
 |---|---|---|---|
-| en | 0.613 | 19.4% | very weak, but real signal |
-| hi | 0.672 | 5.6% | weak, but real signal |
+| en | 0.616 | 18.9% | very weak, but real signal |
+| hi | 0.679 | 5.6% | weak, but real signal |
 | **ta** | **0.489** | **0.0%** | **below chance — no signal at all** |
 
 The lowest-scoring Tamil *miss* (0.5638) is **higher** than the lowest-scoring Tamil
