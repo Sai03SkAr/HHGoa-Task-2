@@ -9,7 +9,32 @@ anything), and retrying them as-is will just burn more time hitting the same wal
 
 ---
 
-## 1. Live public URL (A5 deployment) — NOT DONE, actively blocked
+> ## ✅ RESOLVED Aug 21 — read this before §1
+>
+> **§1 below is kept as the record of what was tried; its conclusion is now
+> superseded.** There is a live public HTTPS URL: `./scripts/serve_public.sh`
+> opens a Cloudflare quick tunnel — no account, no card, no container — serving
+> the **full benchmarked 4,000-doc index**, verified end-to-end over the public
+> internet (all endpoints 200, every guardrail category refusing correctly, core
+> RAG 12–27 ms). Tradeoff: the URL lives only while the script runs and changes
+> on every restart.
+>
+> **The Koyeb next-step in §1 was measured and is impossible.** It was recorded
+> as "genuinely unknown, not confirmed-impossible" — it is now confirmed
+> impossible, for a reason the plan had backwards. Peak RSS is **flat in corpus
+> size** (250 docs → 1496 MB, 2,000 docs → 1586 MB), because the **ONNX encoder
+> alone costs 795 MB** while hnswlib costs 0.5 MB to import. `fly.toml`'s comment
+> attributing the 2 GB floor to "hnswlib holds 8,000 chunks × 384 dims" had the
+> two components the wrong way round. Cutting `MAX_DOCS` could never have fit
+> 512 MB because the corpus was never the cost. (Independently: Koyeb has since
+> dropped its free compute tier entirely.) Full breakdown:
+> [bench_results/MEMORY.md](bench_results/MEMORY.md).
+>
+> A real defect fell out of measuring this: `load_corpus` parsed all 59,351
+> documents and the server then sliced `[:MAX_DOCS]`, so startup paid for the
+> whole 175 MB corpus regardless. Fixed; saves 307–551 MB.
+
+## 1. Live public URL (A5 deployment) — ~~NOT DONE, actively blocked~~ SUPERSEDED, see above
 
 **Status:** `Dockerfile`, `.dockerignore`, `fly.toml` are all written, correct, and
 committed. The service has never actually run outside this sandbox. There is no URL.
