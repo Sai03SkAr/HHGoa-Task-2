@@ -286,21 +286,60 @@ MAX_DOCS=4000 PYTHONPATH=src .venv/bin/python -m uvicorn vrag.api.server:app --p
 
 ---
 
-## 8. Current state
+## 8. Current state (Aug 21, branch `sai` — A + B + C all merged)
 
-**200+ tests passing, zero failing.** Everything runs offline.
+**423 tests passing, zero failing.** Everything runs offline in ~1s.
 
 | Requirement | State |
 |---|---|
-| 1 STT | 🟡 both providers coded; **unverified — needs a key** |
-| 2 Chunking | 🟢 done, 12 configs benchmarked |
-| 3 <200ms | 🟢 met on core clock; real-LLM number pending key |
-| 4 P50/P70/P100 | 🟢 harness done, per-stage, cold+warm |
-| 5 Harness | 🟢 done, failure-injection tested |
-| 6 Guardrails | 🟡 built + tested; **abstention recall only 0.469 — needs work** |
+| 1 STT | 🟢 ElevenLabs **live-verified**; WER benchmarked. Sarvam implemented, never called live |
+| 2 Chunking | 🟢 done, 12 configs benchmarked across **three languages** |
+| 3 <200ms | 🟢 met on the core clock; **real-LLM number still pending a key** |
+| 4 P50/P70/P100 | 🟢 per-stage, cold+warm, live from persisted traces |
+| 5 Harness | 🟢 done — retries, breakers, Groq→Cerebras→extractive, tool loop, SSE |
+| 6 Guardrails | 🟡 **100% on adversarial in all 3 languages; weak on retrieval failure** |
+| — Deployment | 🟢 live public HTTPS via `./scripts/serve_public.sh`, verified end to end |
 
-The open issue: the retrieval gate is not catching out-of-corpus queries at a 4,000-doc
-corpus size (it did at 600 docs). Larger corpora surface plausible-looking matches for
-anything. See PERSON_B.md — this is the highest-value remaining engineering task.
+### The open issue, restated — it is not the one this section used to describe
 
-**Next:** see [PERSON_A.md](PERSON_A.md), [PERSON_B.md](PERSON_B.md), [PERSON_C.md](PERSON_C.md).
+The old text here said out-of-corpus abstention was the weak point. **That was fixed**
+(B2: 70% → 100%, and B6 closed the Indic gibberish hole). Adversarial inputs —
+injection, unsafe, out-of-corpus, nonsense — are now caught **100% in English, Hindi and
+Tamil**.
+
+The real weakness is one layer deeper and was only found by measuring it directly. Ask
+whether the abstention score separates *retrieval succeeded* from *retrieval failed*, as
+AUC (0.5 = noise):
+
+| lang | AUC | abstains on a miss |
+|---|---|---|
+| en | 0.613 | 19.4% |
+| hi | 0.672 | 5.6% |
+| **ta** | **0.489** | **0.0%** |
+
+**Tamil is below chance.** Its lowest-scoring miss (0.5638) outranks its lowest-scoring
+hit (0.5586), so with a 0.51 threshold no Tamil query can be refused, and no threshold
+value fixes it. 140 of 200 Tamil queries retrieved nothing relevant and all 140 were
+answered confidently.
+
+The cause is the cross-lingual indexing that gave Tamil a **7.5× retrieval gain**: it
+makes every Tamil comparison same-language, so similarity stays high whether or not the
+passage is relevant. **One change, both effects.** The retrieval benchmark alone could
+never have shown the second one — which is the general lesson worth carrying out of this
+project.
+
+Fixing it needs a different *signal*, not a different threshold: an answerability
+cross-encoder over top-1 (≤20 ms budget), a Tamil-stronger encoder, or per-script margin
+thresholds (`MIN_DENSE_MARGIN` is 0.0 and untested). Full analysis:
+[bench_results/MULTILINGUAL.md §4](bench_results/MULTILINGUAL.md).
+
+### Gotcha that cost real time (added Aug 21)
+
+**`.env` was never loaded by anything.** Every credential resolves through `os.getenv`,
+so a repo holding a live `ELEVENLABS_API_KEY` still ran `MockSTT` and reported
+`"stt":"mock"`. It degraded to a *working* system, which is what made it invisible.
+Fixed — `vrag/__init__.py` loads it on import, real environment wins over the file.
+**Always confirm what actually resolved via `/health`, never by reading `.env`.**
+
+**Next:** see [progress.md](progress.md) for the live tracker, then
+[PERSON_A.md](PERSON_A.md), [PERSON_B.md](PERSON_B.md), [PERSON_C.md](PERSON_C.md).

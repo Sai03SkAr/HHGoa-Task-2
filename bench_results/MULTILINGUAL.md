@@ -281,20 +281,50 @@ to find, and on that case the gate is weak in English, weak in Hindi, and absent
 Tamil. **"100% abstention recall" is true of the red-team set and not true of retrieval
 failure**, and those are different claims.
 
+### The cheapest candidate fix was tested and **does not work**
+
+The gate has a second, disabled signal: `MIN_DENSE_MARGIN`, the gap between the best and
+second-best cosine. The reasoning for trying it was sound — a *flat* top-k distribution
+is the signature of "nothing here stands out" even when absolute similarity is high,
+which is exactly Tamil's failure shape. So `gate_eval` scores it the same way:
+
+| lang | AUC (top-1 score) | AUC (margin) | margin verdict |
+|---|---|---|---|
+| en | 0.616 | 0.584 | **worse** than the score |
+| hi | 0.679 | **0.496** | **worse — at chance** |
+| ta | 0.489 | 0.519 | still chance; not a fix |
+
+**Ruled out.** The margin carries *less* information than absolute similarity in English
+and Hindi — enabling it would actively degrade Hindi, whose gate currently works best of
+the three — and for Tamil it moves 0.489 to 0.519, which is chance either way. A
+one-line config change was the hoped-for outcome; it is not available.
+
+That is worth stating plainly because it narrows the problem: the failure is not that
+the gate reads the *wrong* one of its two available signals. **Neither signal the
+retriever produces carries Tamil relevance information**, so no amount of rearranging
+them helps. The fix has to introduce a signal that does not exist yet.
+
+*(Note: AUC moves ±0.007 between runs — HNSW graph construction is not deterministic.
+The conclusions here are all far larger than that variance.)*
+
 ### What would actually fix it
 
-Not a threshold. The signal has to change:
+Not a threshold, and not the margin. A **new signal** is required:
 
-- **An answerability check** — the third option in `PERSON_B.md` B2, and the only one
-  that addresses the cause. Ask *"does this passage contain an answer"* rather than
-  *"is this passage similar"*, via a small cross-encoder over the top-1 result. Budget
-  ≤20 ms against a 14.3 ms core-RAG P50, and measure it before shipping it.
+- **An answerability check** — the third option in `PERSON_B.md` B2, and now the leading
+  candidate. Ask *"does this passage contain an answer"* rather than *"is this passage
+  similar"*, via a small cross-encoder over the top-1 result. Budget ≤20 ms against a
+  14.3 ms core-RAG P50, and measure it before shipping — a 30 ms reranker would triple
+  the core clock and break requirement #3.
 - **A Tamil-stronger encoder** (LaBSE, IndicBERT-family). This attacks the upstream
-  cause — Tamil hit@5 of 0.300 is what generates 140 misses in the first place. Fewer
-  misses is worth more than better refusal of them.
-- **Per-script margin thresholds.** `MIN_DENSE_MARGIN` is currently 0.0 (disabled).
-  Untested here, and a flat top-k distribution may separate Tamil hits from misses
-  where absolute similarity provably does not. Cheapest experiment of the three.
+  cause: Tamil hit@5 of 0.300 is what generates 140 misses in the first place, and
+  reducing misses is worth more than refusing them better. It would also likely improve
+  the AUC directly, since the same weak alignment produces both symptoms.
+- **Interrogative-aware scoring.** Untested speculation, recorded as such: the failure
+  is specific to same-language matching, where surface overlap dominates. Scoring the
+  question against passage *content* separately from the question's interrogative frame
+  might restore some separation. No evidence for this yet — do not act on it without
+  measuring.
 
 Until one of these lands, the honest position is §5's: **claim two languages
 confidently, three honestly** — and Tamil's honesty now has a specific number attached

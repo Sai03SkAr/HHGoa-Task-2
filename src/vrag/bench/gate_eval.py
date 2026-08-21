@@ -96,6 +96,13 @@ def evaluate_language(retriever, queries, lang: str, k: int = 5) -> dict:
     """Split top-1 cosine by whether retrieval actually found a relevant doc."""
     hit_scores: list[float] = []
     miss_scores: list[float] = []
+    # The gate has a second, currently-disabled signal: MIN_DENSE_MARGIN, the gap
+    # between the best and second-best cosine. It is scored alongside the
+    # absolute score because the two can fail independently - a flat top-k
+    # distribution is the signature of "nothing here stands out" even when
+    # absolute similarity is high, which is exactly Tamil's failure mode.
+    hit_margins: list[float] = []
+    miss_margins: list[float] = []
     would_abstain_on_hit = would_abstain_on_miss = 0
     threshold = None
 
@@ -113,13 +120,16 @@ def evaluate_language(retriever, queries, lang: str, k: int = 5) -> dict:
                 doc_ids.append(d)
 
         score = res.top_dense_score
+        margin = res.dense_margin
         threshold = threshold_for(text)
         is_hit = hit_at_k(doc_ids, set(q.relevant_doc_ids), k) > 0
         if is_hit:
             hit_scores.append(score)
+            hit_margins.append(margin)
             would_abstain_on_hit += score < threshold
         else:
             miss_scores.append(score)
+            miss_margins.append(margin)
             would_abstain_on_miss += score < threshold
 
     n_hit, n_miss = len(hit_scores), len(miss_scores)
@@ -133,6 +143,13 @@ def evaluate_language(retriever, queries, lang: str, k: int = 5) -> dict:
         "auc": round(auc(hit_scores, miss_scores), 4),
         "hit_scores": quantiles(hit_scores),
         "miss_scores": quantiles(miss_scores),
+        # Same question asked of the margin signal. If this AUC is materially
+        # better than `auc` for a language, enabling MIN_DENSE_MARGIN for that
+        # script is a cheap real fix; if it is also ~0.5, the gate has no usable
+        # signal at all and only a new one (answerability, better encoder) helps.
+        "auc_margin": round(auc(hit_margins, miss_margins), 4),
+        "hit_margins": quantiles(hit_margins),
+        "miss_margins": quantiles(miss_margins),
         # What the shipped threshold does with each population. The second is the
         # number that matters: a miss the gate does NOT catch becomes a confident
         # wrong answer.
@@ -155,7 +172,8 @@ def verdict(auc_value: float) -> str:
 
 def format_table(rows: list[dict]) -> str:
     hdr = (
-        f"| {'lang':4s} | {'thr':>5s} | {'hit@5':>6s} | {'AUC':>6s} | {'verdict':22s} | "
+        f"| {'lang':4s} | {'thr':>5s} | {'hit@5':>6s} | {'AUC score':>9s} | "
+        f"{'AUC margin':>10s} | {'verdict (score)':22s} | "
         f"{'hit med':>7s} | {'miss med':>8s} | {'gap':>6s} | "
         f"{'abstain|hit':>11s} | {'abstain|miss':>12s} |"
     )
@@ -166,7 +184,8 @@ def format_table(rows: list[dict]) -> str:
         mm = r["miss_scores"].get("median", float("nan"))
         lines.append(
             f"| {r['lang']:4s} | {r['threshold']:5.2f} | {r['hit_rate@5']:6.3f} | "
-            f"{r['auc']:6.3f} | {verdict(r['auc']):22s} | {hm:7.3f} | {mm:8.3f} | "
+            f"{r['auc']:9.3f} | {r['auc_margin']:10.3f} | {verdict(r['auc']):22s} | "
+            f"{hm:7.3f} | {mm:8.3f} | "
             f"{hm - mm:6.3f} | {r['abstain_on_hit_rate']:11.3f} | "
             f"{r['abstain_on_miss_rate']:12.3f} |"
         )
@@ -211,7 +230,7 @@ def main():
         row = evaluate_language(retriever, queries, lang)
         row["eval_s"] = round(time.perf_counter() - t1, 1)
         rows.append(row)
-        print(f"  [{lang}] AUC={row['auc']:.3f} ({verdict(row['auc'])}) "
+        print(f"  [{lang}] AUC(score)={row['auc']:.3f} AUC(margin)={row['auc_margin']:.3f} "
               f"hit@5={row['hit_rate@5']:.3f}", flush=True)
 
     print("\n" + format_table(rows))
