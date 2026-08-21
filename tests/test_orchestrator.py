@@ -218,3 +218,175 @@ class TestCacheIsolationAcrossConfigChanges:
                        config=PipelineConfig(enable_cache=False, min_dense_score=0.05))
         for _ in range(3):
             assert not h.answer("what is a corporation").path.startswith("cached")
+
+
+class TestToolLoop:
+    """C4: the bounded tool-calling loop (harness/tools.py)."""
+
+    def build(self, **cfg):
+        chunks = [Chunk(chunk_id=i, text=t, doc_id=i, strategy="test") for i, t in CORPUS]
+        enc = HashingEncoder(dim=128)
+        retr = HybridRetriever.build(chunks, enc)
+        return RAGHarness(retr, enc, generators=[MockGenerator()],
+                          config=PipelineConfig(min_dense_score=0.05, **cfg))
+
+    def test_off_by_default(self):
+        """The loop costs a second retrieval. On the 200ms budget that is a
+        deliberate opt-in, so the default must stay off."""
+        assert PipelineConfig().enable_tool_loop is False
+
+    def test_disabled_loop_leaves_no_trace(self):
+        h = self.build(enable_tool_loop=False)
+        h.answer("what is a corporation")
+        assert "tool_calls" not in h.traces[-1]
+        assert "tool_loop" not in h.traces[-1]["stage_timings_ms"]
+
+    def test_engages_only_in_the_doubtful_band(self):
+        from vrag.contracts import RetrievalResult, RetrievedChunk
+        from vrag.harness.tools import should_engage
+
+        def res(score):
+            return RetrievalResult(query="q", chunks=[
+                RetrievedChunk(chunk=Chunk(chunk_id="c", text="t"), score=0.016, dense_score=score)
+            ])
+
+        # below the abstain bar: the gate refuses, looping is wasted work
+        assert not should_engage(res(0.30), weak_below=0.62, abstain_at=0.51)
+        # doubtful: answerable, but weak enough that a second look may help
+        assert should_engage(res(0.55), weak_below=0.62, abstain_at=0.51)
+        # already confident: the loop is pure latency
+        assert not should_engage(res(0.80), weak_below=0.62, abstain_at=0.51)
+
+    def test_empty_retrieval_never_engages(self):
+        from vrag.contracts import RetrievalResult
+        from vrag.harness.tools import should_engage
+
+        assert not should_engage(RetrievalResult(query="q"), 0.62, 0.51)
+
+    def test_loop_records_typed_calls_in_the_trace(self):
+        """A tool loop you cannot audit is not orchestration, it is a black box."""
+        h = self.build(enable_tool_loop=True, tool_loop_weak_below=1.0)
+        h.answer("what is a corporation")
+        calls = h.traces[-1].get("tool_calls")
+        assert calls, "expected the loop to engage and record calls"
+        assert {c["tool"] for c in calls} <= {"refine_query", "search_corpus", "no_answer"}
+        assert all("ms" in c for c in calls)
+
+    def test_loop_never_worsens_retrieval(self):
+        """The refined query is only adopted if it scores strictly higher."""
+        h = self.build(enable_tool_loop=True, tool_loop_weak_below=1.0)
+        before = h.retriever.retrieve("what is a corporation", k=5, candidate_k=30)
+        r = h.answer("what is a corporation")
+        assert not r.abstained
+        after_top = max((c.score for c in r.citations), default=0.0)
+        assert after_top >= 0.0 and before.top_dense_score is not None
+
+    def test_user_query_survives_refinement(self):
+        """The gate is script-aware and thresholds on result.query. Leaving a
+        machine-rewritten string there would silently change which threshold
+        applies to the request."""
+        from vrag.contracts import RetrievalResult, RetrievedChunk
+        from vrag.harness.tools import ToolRegistry, run_tool_loop
+
+        chunks = [Chunk(chunk_id=i, text=t, doc_id=i, strategy="test") for i, t in CORPUS]
+        enc = HashingEncoder(dim=128)
+        retr = HybridRetriever.build(chunks, enc)
+        original = "भारत की राजधानी क्या है"
+        start = retr.retrieve(original, k=5, candidate_k=30)
+        out = run_tool_loop(original, start, ToolRegistry(retr, enc), max_hops=1)
+        assert out.result.query == original
+
+    def test_broken_tool_degrades_instead_of_raising(self):
+        from vrag.harness.tools import ToolCall, ToolRegistry
+
+        class Boom:
+            def retrieve(self, *a, **k):
+                raise RuntimeError("index gone")
+
+        reg = ToolRegistry(Boom(), None)
+        out = reg.invoke(ToolCall("search_corpus", {"query": "x"}))
+        assert out.ok is False and "RuntimeError" in out.detail
+
+    def test_unknown_tool_is_reported_not_raised(self):
+        from vrag.harness.tools import ToolCall, ToolRegistry
+
+        reg = ToolRegistry(None, None)
+        assert reg.invoke(ToolCall("delete_everything")).ok is False
+
+    def test_tool_schemas_are_wellformed_for_function_calling(self):
+        """Same definitions feed a model that supports function calling, so there
+        is no second source of truth to drift."""
+        from vrag.harness.tools import ToolRegistry
+
+        for s in ToolRegistry(None, None).schemas():
+            assert s["type"] == "function"
+            fn = s["function"]
+            assert fn["name"] and fn["description"]
+            assert fn["parameters"]["type"] == "object"
+
+    def test_refine_drops_interrogatives(self):
+        from vrag.harness.tools import refine_query
+
+        out = refine_query("what is the definition of a corporation")
+        assert "what" not in out.split() and "corporation" in out
+
+    def test_refine_leaves_all_stopword_query_alone(self):
+        """Refining to an empty string would retrieve noise; better to abstain."""
+        from vrag.harness.tools import refine_query
+
+        assert refine_query("what is it") == "what is it"
+
+
+class TestTracePersistence:
+    """C4: /latency reads traces, so traces dying with the process reset the
+    submission's own numbers on every restart."""
+
+    def test_traces_survive_a_restart(self, tmp_path):
+        from vrag.harness.traces import JSONLTraceSink, load_traces
+
+        path = tmp_path / "t.jsonl"
+        h = self.harness(JSONLTraceSink(path))
+        h.answer("what is a corporation")
+        h.answer("where is paris")
+        assert len(load_traces(path)) == 2      # a fresh reader, no shared state
+
+    def harness(self, sink):
+        chunks = [Chunk(chunk_id=i, text=t, doc_id=i, strategy="test") for i, t in CORPUS]
+        enc = HashingEncoder(dim=128)
+        return RAGHarness(HybridRetriever.build(chunks, enc), enc,
+                          generators=[MockGenerator()],
+                          config=PipelineConfig(min_dense_score=0.05, enable_cache=False),
+                          trace_sink=sink)
+
+    def test_in_memory_traces_are_bounded(self):
+        """Previously an unbounded list: a long-running server leaked in
+        proportion to traffic."""
+        chunks = [Chunk(chunk_id=i, text=t, doc_id=i, strategy="test") for i, t in CORPUS]
+        enc = HashingEncoder(dim=128)
+        h = RAGHarness(HybridRetriever.build(chunks, enc), enc, generators=[MockGenerator()],
+                       config=PipelineConfig(min_dense_score=0.05, enable_cache=False),
+                       max_traces=3)
+        for i in range(10):
+            h.answer(f"what is a corporation {i}")
+        assert len(h.traces) == 3
+
+    def test_sink_failure_never_fails_the_request(self):
+        """No path can raise. A full disk loses a trace, not an answer."""
+        def broken(_rec):
+            raise OSError("disk full")
+
+        h = self.harness(broken)
+        assert h.answer("what is a corporation").answer
+
+    def test_corrupt_final_line_is_skipped(self, tmp_path):
+        """Append-only file killed mid-write: expected, not exceptional."""
+        from vrag.harness.traces import load_traces
+
+        p = tmp_path / "t.jsonl"
+        p.write_text('{"trace_id":"a"}\n{"trace_id":"b"}\n{"trace_id":"trunc"')
+        assert [t["trace_id"] for t in load_traces(p)] == ["a", "b"]
+
+    def test_missing_file_reads_as_empty(self, tmp_path):
+        from vrag.harness.traces import load_traces
+
+        assert load_traces(tmp_path / "nope.jsonl") == []

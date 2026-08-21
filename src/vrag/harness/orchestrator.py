@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -34,9 +35,10 @@ from vrag.contracts import (
 )
 from vrag.guardrails.grounding import check_grounding
 from vrag.guardrails.input_gate import run_input_gate
-from vrag.guardrails.retrieval_gate import check_retrieval_confidence
+from vrag.guardrails.retrieval_gate import check_retrieval_confidence, threshold_for
 from vrag.harness.cache import SemanticCache
 from vrag.harness.resilience import CircuitBreaker, RetryPolicy, call_with_retry, first_working
+from vrag.harness.tools import ToolRegistry, run_tool_loop, should_engage
 from vrag.llm.base import ExtractiveGenerator, Generation
 
 INSUFFICIENT = "INSUFFICIENT_CONTEXT"
@@ -82,6 +84,15 @@ class PipelineConfig:
     # Above this retrieval score, the top passage is a confident match and the
     # extractive path answers with no LLM call at all.
     fast_path_score: float = 0.032
+    # Tool-calling loop (harness/tools.py). OFF by default: each hop costs another
+    # retrieval, and the 200ms core budget does not have room for one on every
+    # request. Enable it for quality-first deployments, not for the latency demo.
+    enable_tool_loop: bool = False
+    tool_loop_max_hops: int = 1
+    tool_loop_deadline_ms: float = 60.0
+    # Retrieval is "doubtful" below this cosine score: good enough not to abstain,
+    # weak enough that a second look may help. Above it, the loop is pure cost.
+    tool_loop_weak_below: float = 0.62
     budgets: StageBudgets = field(default_factory=StageBudgets)
     retry: RetryPolicy = field(default_factory=lambda: RetryPolicy(max_attempts=2, base_delay_ms=15.0))
 
@@ -117,6 +128,7 @@ class RAGHarness:
         generators: list[Any] | None = None,
         config: PipelineConfig | None = None,
         trace_sink: Callable[[dict], None] | None = None,
+        max_traces: int = 5000,
     ):
         self.retriever = retriever
         self.encoder = encoder
@@ -129,7 +141,15 @@ class RAGHarness:
             for i, g in enumerate(self.generators)
         }
         self.trace_sink = trace_sink
-        self.traces: list[dict] = []
+        # Built eagerly but only used when config.enable_tool_loop is set.
+        self.tool_registry = ToolRegistry(
+            retriever, encoder, top_k=self.config.top_k, candidate_k=self.config.candidate_k
+        )
+        # Bounded: this list previously grew for the lifetime of the process, so a
+        # long-running server leaked memory in proportion to traffic. The durable
+        # copy lives in the trace_sink (harness/traces.py); this is only the recent
+        # window /latency reads by default.
+        self.traces: deque[dict] = deque(maxlen=max_traces)
 
     # ---------------- internals ----------------
 
@@ -166,7 +186,12 @@ class RAGHarness:
         }
         self.traces.append(rec)
         if self.trace_sink:
-            self.trace_sink(rec)
+            try:
+                self.trace_sink(rec)
+            except Exception:
+                # Observability must never fail a request the user is waiting on.
+                # A full disk is a reason to lose a trace, not to lose an answer.
+                pass
 
     def _generate(self, query: str, chunks, timings: dict, degraded: list[str]) -> tuple[str, Generation]:
         """Fallback chain, each provider wrapped in retry + breaker."""
@@ -249,12 +274,37 @@ class RAGHarness:
             degraded.append(f"retrieve_failed:{type(e).__name__}")
             result = RetrievalResult(query=query)
 
+        # 5a. Tool loop, for doubtful retrieval only. Runs BEFORE the gate so a
+        # refined query gets a fair hearing rather than being refused on the
+        # strength of the first attempt.
+        tool_trace: list[dict] = []
+        if self.config.enable_tool_loop and self.tool_registry is not None:
+            abstain_at = (
+                self.config.min_dense_score
+                if self.config.min_dense_score is not None
+                else threshold_for(query)
+            )
+            if should_engage(result, self.config.tool_loop_weak_below, abstain_at):
+                with t("tool_loop"):
+                    outcome = run_tool_loop(
+                        query,
+                        result,
+                        self.tool_registry,
+                        max_hops=self.config.tool_loop_max_hops,
+                        deadline_ms=self.config.tool_loop_deadline_ms,
+                    )
+                result = outcome.result
+                tool_trace = outcome.trace()
+                if outcome.improved:
+                    degraded.append("tool_loop_improved_retrieval")
+
         # 5. Retrieval-confidence gate - "knows when not to answer".
         with t("retrieval_gate"):
             rv = check_retrieval_confidence(result, min_dense_score=self.config.min_dense_score)
         if not rv.allowed:
             r = self._refuse(rv, query, timings, trace_id, transcript, degraded)
-            self._emit_trace(r, {"top_score": result.top_score, "margin": result.score_margin})
+            self._emit_trace(r, {"top_score": result.top_score, "margin": result.score_margin,
+                                 **({"tool_calls": tool_trace} if tool_trace else {})})
             return r
 
         # 6. Generate - fast path first, then the provider chain.
@@ -309,7 +359,8 @@ class RAGHarness:
         )
         if self.config.enable_cache:
             self.cache.put(query, resp, qvec)
-        self._emit_trace(resp, {"provider": provider, "top_score": result.top_score})
+        self._emit_trace(resp, {"provider": provider, "top_score": result.top_score,
+                                **({"tool_calls": tool_trace} if tool_trace else {})})
         return resp
 
     def answer_audio(self, audio: bytes, stt, language: str = "en-IN") -> AnswerResponse:

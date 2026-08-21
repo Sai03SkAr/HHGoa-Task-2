@@ -3,68 +3,43 @@
 Chosen for TTFT: independent 2026 benchmarks put Groq's LPU at the lowest
 time-to-first-token of any major provider (~100-150ms). Since we stream and
 measure to the *first* token, TTFT is the metric that matters, not throughput.
+
+The transport, SSE parsing and TTFT accounting live in `openai_compat` and are
+shared with Cerebras; this module only pins the endpoint and model.
 """
 
 from __future__ import annotations
 
-import json
-import os
 import time
-import urllib.error
-import urllib.request
 
 from vrag.contracts import RetrievedChunk
-from vrag.llm.base import SYSTEM_PROMPT, Generation, build_prompt
+from vrag.llm.base import Generation
+from vrag.llm.openai_compat import OpenAICompatGenerator
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_MODEL = "llama-3.3-70b-versatile"
 
+# The open question from PERSON_C.md C1: `llama-3.3-70b-versatile` gives better
+# answers, `llama-3.1-8b-instant` gives lower TTFT. Still unmeasured - it needs a
+# key. Do not settle it by preference; measure both and record it in DECISIONS.md.
+FAST_MODEL = "llama-3.1-8b-instant"
 
-class GroqGenerator:
+
+class GroqGenerator(OpenAICompatGenerator):
     name = "groq"
+    url = GROQ_URL
+    default_model = DEFAULT_MODEL
+    env_key = "GROQ_API_KEY"
 
-    def __init__(self, api_key: str | None = None, model: str = DEFAULT_MODEL, timeout_s: float = 8.0):
-        self.api_key = api_key or os.getenv("GROQ_API_KEY", "")
-        self.model = model
-        self.timeout_s = timeout_s
-
-    @property
-    def available(self) -> bool:
-        return bool(self.api_key)
-
-    def generate(self, query: str, chunks: list[RetrievedChunk], max_tokens: int = 160) -> Generation:
-        if not self.available:
-            raise RuntimeError("GROQ_API_KEY not set")
-        payload = {
-            "model": self.model,
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": build_prompt(query, chunks)},
-            ],
-            "max_tokens": max_tokens,
-            "temperature": 0.0,
-        }
-        req = urllib.request.Request(
-            GROQ_URL,
-            data=json.dumps(payload).encode(),
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-            },
-        )
-        t0 = time.perf_counter()
-        with urllib.request.urlopen(req, timeout=self.timeout_s) as r:
-            body = json.loads(r.read())
-        dt = (time.perf_counter() - t0) * 1000
-        text = body["choices"][0]["message"]["content"].strip()
-        usage = body.get("usage", {})
-        return Generation(
-            text=text,
-            provider=f"{self.name}:{self.model}",
-            ttft_ms=dt,
-            total_ms=dt,
-            tokens=usage.get("completion_tokens", 0),
-        )
+    def __init__(
+        self,
+        api_key: str | None = None,
+        model: str = DEFAULT_MODEL,
+        timeout_s: float = 8.0,
+    ):
+        # Kept as an explicit signature rather than inherited: `model` was
+        # positional here before, and callers rely on that.
+        super().__init__(api_key=api_key, model=model, timeout_s=timeout_s)
 
 
 class MockGenerator:

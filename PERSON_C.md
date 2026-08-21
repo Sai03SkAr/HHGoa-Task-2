@@ -157,15 +157,69 @@ directly evidences requirement #6's "hallucination checks."
 
 ## Priority
 
-| # | Task | Est. | Note |
+| # | Task | Status | Note |
 |---|---|---|---|
-| 1 | C1 real LLM | 2 h | nothing else in your track works without it |
-| 2 | C2 streaming + TTFT | 3 h | makes the latency claim actually correct |
-| 3 | C3 real end-to-end numbers | 2 h | the honest headline figure |
-| 4 | C5 answer-quality eval | 3 h | our only unmeasured dimension |
-| 5 | C4 harness hardening | 3 h | also fixes overstated docs |
+| 1 | C1 real LLM | ⛔ **blocked** | needs `GROQ_API_KEY`; deferred by the team |
+| 2 | C2 streaming + TTFT | 🟡 **built, unverified** | code + SSE endpoint done; no key has run it |
+| 3 | C3 real end-to-end numbers | ⛔ **blocked** | needs C1 |
+| 4 | C5 answer-quality eval | 🟡 **built + run** | extractive baseline measured; real-LLM comparison blocked |
+| 5 | C4 harness hardening | ✅ **done** | Cerebras, tool loop, trace persistence, bounded traces |
 
-**If short on time: C1, C2, C3.**
+---
 
-⚠️ **One thing not to skip from C4 even if you cut the rest:** either implement Cerebras
-and the tool-calling loop, or edit the docs to stop claiming them.
+## What was done without a key (Aug 21)
+
+**C4 — complete.**
+- **Cerebras implemented** (`llm/cerebras.py`). The chain was documented as
+  "Groq → Cerebras → extractive" but only Groq existed, so it was really
+  "Groq → extractive" and a Groq outage silently downgraded every answer. Both
+  providers are OpenAI-compatible, so transport/SSE/TTFT moved to
+  `llm/openai_compat.py` and each provider is now a four-line subclass.
+- **Tool-calling loop implemented** (`harness/tools.py`) — typed calls, JSON schemas,
+  hop cap, deadline. **Off by default**; engages only in the doubtful retrieval band.
+  Note `PERSON_C.md` previously claimed `plan.md` describes these tools — it does not.
+- **Traces persisted** (`harness/traces.py`) to JSONL, with size-capped truncation.
+  `/latency` reads them by default, so percentiles survive a restart. The in-memory
+  list was also **unbounded** — a long-running server leaked in proportion to traffic;
+  it is now a bounded deque. A failing sink can no longer fail a request.
+- **Fallback chain wired** in `server.py`: Groq → Cerebras → extractive, each tier
+  added only when keyed.
+
+**C2 — built, not verified.** `generate_streaming` records the *first* token's
+timestamp as `ttft_ms` separately from `total_ms`, and `POST /ask/stream` emits SSE
+(`meta` → `token`* → `done`). The grounding check deliberately reports via a
+`grounded` flag on `done` rather than withholding the stream — it runs after the first
+token, which is exactly why it sits outside the core clock. **No key has ever exercised
+the provider streaming path**, so the transport currently re-streams a completed
+answer rather than inventing token timings we did not measure.
+
+**C5 — built and run on the extractive path** (`bench/answer_eval.py`): token-F1,
+exact match, citation validity, grounding-fire rate, per language.
+
+> ⚠️ **The grounding number is near-vacuous without a key, and that is the point.**
+> The extractive path and `MockGenerator` both copy context verbatim, so they are
+> grounded by construction and *cannot* hallucinate. The grounding guardrail has
+> therefore never faced input capable of failing it. Re-run with `--real-llm` for the
+> measurement requirement #6 actually asks for.
+
+**Bug found and fixed in the metric itself:** the danda `।` (U+0964) sits *inside* the
+U+0900–U+0D7F block, so a "keep Indic characters" rule preserved it — leaving tokens
+like `है।` that can never match a gold `है`. That was a silent systematic penalty on
+Hindi only. Regression test: `test_danda_stripped_so_hindi_is_not_penalised`.
+
+**Also picked up from B6:** `server.py` now indexes `INDEX_LANGS` (default `hi,ta`).
+It previously defaulted to Hindi alone, so a Tamil question retrieved English passages
+only.
+
+## Still owed once a key exists
+
+- **C1**: verify `GroqGenerator` live; measure `llama-3.3-70b-versatile` vs
+  `llama-3.1-8b-instant` TTFT and record in `docs/DECISIONS.md`. Confirm the model
+  actually emits `INSUFFICIENT_CONTEXT` — `orchestrator.py:276` depends on that exact
+  string — and cites `[chunk_id]`, and answers in the question's language.
+- **C2 verification**: point `/ask/stream` at real provider streaming.
+- **C3**: `--real-llm` latency run. Expect core RAG ≈150–250 ms once real TTFT is in.
+- **C5 `--real-llm`**: the actual hallucination rate.
+- **C4 leftovers**: tune `StageBudgets.generate_ms` (still 2500 ms, chosen before any
+  real generation existed) and test the fallback chain against a revoked key rather
+  than a stub.

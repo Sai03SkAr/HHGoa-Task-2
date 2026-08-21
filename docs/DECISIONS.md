@@ -6,6 +6,46 @@ recorded here rather than quietly edited away.**
 
 ---
 
+## D-009 · Tool-calling loop: built, but OFF by default
+**Date:** Aug 21 · **Status:** decided
+
+The brief names "tool calls" under requirement #5 and nothing implemented them.
+(`PERSON_C.md` claimed `plan.md` described `search_corpus` / `refine_query` /
+`no_answer`; it does not — grep finds no mention. The claim was wrong about our own
+docs.) `harness/tools.py` now provides them with typed calls, JSON schemas, a hop cap
+and a deadline.
+
+**It is disabled by default,** which is the actual decision. Each hop costs another
+retrieval — and a model-driven hop another round trip — against a 200ms core budget.
+It is only worth spending where retrieval landed in the doubtful band: above the
+abstention threshold, below confident (`tool_loop_weak_below = 0.62`). Everywhere else
+it buys nothing and costs latency.
+
+**Two drivers, only one verified.** A deterministic local policy picks the tool from
+retrieval scores — fully offline and tested. The model-driven path (a generator
+exposing `supports_tools`) is wired but has never run, because no key exists. The tools
+are identical either way, so this is real tool calling whose *policy* is local, not a
+mock of it.
+
+---
+
+## D-008 · Cerebras implemented as the real second tier
+**Date:** Aug 21 · **Status:** decided, unverified against the live API
+
+`plan.md`, this file and `harness/resilience.py` all described the chain as
+"Groq → Cerebras → local extractive". **Only Groq existed.** The chain was really
+"Groq → extractive", so a Groq outage silently downgraded every answer to sentence
+extraction — a documented feature that was not real.
+
+Both providers are OpenAI-compatible, so the transport, SSE parsing and TTFT
+accounting moved into `llm/openai_compat.py` and each provider is now a four-line
+subclass. Two independent network tiers is the entire point of a fallback chain.
+
+**Unverified:** written from the documented wire format; no Cerebras key has been
+used. Tests exercise the shape against a stubbed transport, not the live API.
+
+---
+
 ## D-007 · STT provider: ElevenLabs Scribe v2 Realtime (default), Sarvam implemented as alternate
 **Date:** Aug 18 · **Status:** decided, pending live confirmation
 

@@ -70,3 +70,69 @@ class TestPercentile:
         s = summarize_latencies([1.0, 2.0, 3.0, 4.0])
         assert {"p50", "p70", "p90", "p95", "p100", "mean", "n"} <= set(s)
         assert s["n"] == 4 and s["p100"] == 4.0
+
+
+class TestAnswerMetrics:
+    """C5: token-F1 / EM / citation validity for answer quality."""
+
+    def test_identical_scores_one(self):
+        from vrag.bench.answer_eval import token_f1
+
+        assert token_f1("a corporation is a legal entity", "a corporation is a legal entity") == 1.0
+
+    def test_disjoint_scores_zero(self):
+        from vrag.bench.answer_eval import token_f1
+
+        assert token_f1("completely different words", "corporation legal entity") == 0.0
+
+    def test_citations_stripped_before_scoring(self):
+        """Citation markers are metadata. Counting them as answer tokens would
+        penalise exactly the behaviour we want the model to exhibit."""
+        from vrag.bench.answer_eval import token_f1
+
+        assert token_f1("Paris is the capital. [strategy:p0:0]", "Paris is the capital") == 1.0
+
+    def test_danda_stripped_so_hindi_is_not_penalised(self):
+        """Regression: the danda U+0964 sits INSIDE the U+0900-U+0D7F block, so a
+        'keep Indic characters' rule preserves it, leaving 'है।' unable to match a
+        gold 'है' - a silent systematic penalty on Hindi only."""
+        from vrag.bench.answer_eval import normalize, token_f1
+
+        assert "है" in normalize("दिल्ली है।", "hi")
+        assert "है।" not in normalize("दिल्ली है।", "hi")
+        assert token_f1("राजधानी नई दिल्ली है।", "राजधानी नई दिल्ली है", "hi") == 1.0
+
+    def test_articles_stripped_only_for_english(self):
+        from vrag.bench.answer_eval import normalize
+
+        assert normalize("the a an corporation", "en") == ["corporation"]
+        assert "the" in normalize("the a an corporation", "hi")
+
+    def test_exact_match_is_case_and_punct_insensitive(self):
+        from vrag.bench.answer_eval import exact_match
+
+        assert exact_match("The Cat.", "the cat") == 1.0
+        assert exact_match("the cat", "the dog") == 0.0
+
+    def test_citation_validity_flags_nonexistent_chunks(self):
+        """A citation pointing at nothing looks like evidence while being none."""
+        from vrag.bench.answer_eval import citation_validity
+
+        class R:
+            answer = "Paris is the capital. [real:1] [ghost:9]"
+
+        valid, total = citation_validity(R(), {"real:1"})
+        assert (valid, total) == (1, 2)
+
+    def test_uncited_answer_reports_no_citations(self):
+        from vrag.bench.answer_eval import citation_validity
+
+        class R:
+            answer = "Paris is the capital."
+
+        assert citation_validity(R(), {"real:1"}) == (0, 0)
+
+    def test_empty_prediction_scores_zero_not_crash(self):
+        from vrag.bench.answer_eval import token_f1
+
+        assert token_f1("", "something") == 0.0
