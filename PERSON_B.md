@@ -275,23 +275,46 @@ Results: **[bench_results/MULTILINGUAL.md](bench_results/MULTILINGUAL.md)**.
 
 ### ⏳ Genuinely still open
 
-- **The Tamil threshold offset is still not justified by data.** Every non-Latin
-  script defaults to `CROSS_LINGUAL_OFFSET`; Tamil at base 0.55 with no offset has
-  not been measured. The comment in `retrieval_gate.py` correctly points at
-  MULTILINGUAL.md rather than asserting a number it does not have.
-- **Is Tamil's 0.0% false-abstention a result or an artifact?** This is the more
-  important question and MULTILINGUAL.md §2 flags it: a gate that never refuses,
-  attached to retrieval that succeeds ~30% of the time, may simply be unable to
-  discriminate — meaning Tamil users get *confident wrong answers* rather than
-  refusals, the exact inverse of requirement #6. `src/vrag/bench/gate_eval.py` was
-  built to answer it (AUC of `top_dense_score`, hits vs misses, per language):
-  ```bash
-  PYTHONPATH=src python -m vrag.bench.gate_eval --queries 200 --docs 4000 \
-    --langs en,hi,ta --index-langs hi,ta
-  ```
-- **A Tamil-stronger encoder (LaBSE / IndicBERT-family) is untested.** The obvious
-  next experiment; any replacement must be re-verified against the cross-lingual
-  numbers in `EMBEDDING.md` before adoption.
+- ✅ **The Tamil threshold offset question is closed — it is a no-op.** The lowest
+  score across all 200 Tamil queries (hits *and* misses) is **0.5586**, so both 0.51
+  (with offset) and 0.55 (without) sit below the entire distribution and refuse
+  nothing. The offset is neither too generous nor calibrated; it is inert. Raising it
+  to 0.60 would fire, but at AUC 0.489 it fires on hits and misses alike — do not do
+  this.
+
+- ✅ **Tamil's 0.0% false-abstention is an artifact — confirmed, and it is the most
+  serious open defect in the project.** `bench/gate_eval.py` measured whether
+  `top_dense_score` separates retrieval hits from misses, as AUC:
+
+  | lang | AUC (score) | AUC (margin) | abstains on a miss |
+  |---|---|---|---|
+  | en | 0.616 | 0.584 | 18.9% |
+  | hi | 0.679 | 0.496 | 5.6% |
+  | **ta** | **0.489** | 0.519 | **0.0%** |
+
+  Tamil is below chance, and its lowest *miss* (0.5638) outranks its lowest *hit*
+  (0.5586). **140 of 200 Tamil queries retrieved nothing relevant and all 140 were
+  answered confidently.** The cause is the cross-lingual indexing that produced
+  Tamil's 7.5× retrieval gain: it makes every Tamil comparison same-language, so
+  similarity stays high regardless of relevance. One change, both effects.
+
+- ❌ **`MIN_DENSE_MARGIN` was tested as the cheap fix and ruled out.** It is *worse*
+  than the absolute score in English and Hindi (Hindi 0.496 — at chance), and still
+  chance for Tamil. Enabling it would degrade Hindi. The useful conclusion: neither
+  signal the retriever produces carries Tamil relevance information, so the fix must
+  add a signal that does not exist yet.
+
+### ⏳ The remaining work in this track, in priority order
+
+1. **Answerability check** — now the leading candidate, and the highest-value
+   engineering task left anywhere in the project. A small cross-encoder over the top-1
+   result asking *"does this passage contain an answer"* rather than *"is it similar"*.
+   **Budget ≤20 ms**: core RAG P50 is 14.3 ms, so a 30 ms reranker triples it and
+   breaks requirement #3. Measure before shipping.
+2. **A Tamil-stronger encoder** (LaBSE / IndicBERT-family). Attacks the upstream cause
+   — hit@5 0.300 is what generates 140 misses in the first place — and would likely
+   lift the AUC too, since one weak alignment produces both symptoms. Any replacement
+   must be re-verified against the cross-lingual numbers in `EMBEDDING.md`.
 
 ### ⚠️ One-line change owed to Person C
 

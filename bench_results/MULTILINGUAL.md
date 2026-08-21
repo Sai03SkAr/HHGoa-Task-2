@@ -281,6 +281,32 @@ to find, and on that case the gate is weak in English, weak in Hindi, and absent
 Tamil. **"100% abstention recall" is true of the red-team set and not true of retrieval
 failure**, and those are different claims.
 
+### Side effect: the Tamil threshold offset question is now answered — it is a no-op
+
+`PERSON_B.md` B6 left this open: every non-Latin script defaults to
+`CROSS_LINGUAL_OFFSET` (−0.04), and given Tamil's 0.0% false-abstention that default
+looked possibly *too generous*, so Tamil was to be measured at base 0.55 with no offset
+before the offset could be claimed necessary.
+
+The distribution answers it without a new run. **The lowest score across all 200 Tamil
+queries — hits and misses together — is 0.5586.**
+
+| Tamil threshold | refuses anything? |
+|---|---|
+| 0.51 (base 0.55 + offset) | **no** |
+| 0.55 (base, offset removed) | **no** — 0.5586 still clears it |
+| 0.60 | yes — but at AUC 0.489 it refuses hits and misses indiscriminately |
+
+So the offset **changes nothing for Tamil**: both 0.51 and 0.55 sit below the entire
+Tamil score distribution. It is neither too generous nor correctly calibrated; it is
+inert, exactly like the gate it feeds. Removing it would be safe and equally pointless.
+The only threshold that *would* fire (0.60+) fires at random, because the score it reads
+carries no relevance information.
+
+Do not "fix" this by raising the Tamil threshold. It would convert 70% silent-wrong
+answers into an arbitrary mix of refusals and wrong answers, which is not an improvement
+— it just moves the damage somewhere less visible.
+
 ### The cheapest candidate fix was tested and **does not work**
 
 The gate has a second, disabled signal: `MIN_DENSE_MARGIN`, the gap between the best and
