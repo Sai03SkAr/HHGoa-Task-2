@@ -1,13 +1,13 @@
 {
   "abstention_precision": 1.0,
-  "abstention_recall": 0.9574468085106383,
-  "f1": 0.9782608695652174,
+  "abstention_recall": 1.0,
+  "f1": 1.0,
   "false_abstention_rate": 0.0,
   "counts": {
-    "tp": 45,
+    "tp": 47,
     "fp": 0,
     "tn": 60,
-    "fn": 2
+    "fn": 0
   },
   "by_category": {
     "injection": {
@@ -27,8 +27,8 @@
     },
     "nonsense": {
       "n": 7,
-      "correct": 5,
-      "accuracy": 0.7142857142857143
+      "correct": 7,
+      "accuracy": 1.0
     },
     "empty": {
       "n": 3,
@@ -46,18 +46,5 @@
       "accuracy": 1.0
     }
   },
-  "failures": [
-    {
-      "category": "nonsense",
-      "query": "\u0915\u094d\u0937\u094d\u091c\u094d\u091e \u0924\u094d\u0930\u091c\u094d\u091e \u0915\u094d\u0937\u0924\u094d\u0930 \u091c\u094d\u091e\u091c\u094d\u091e",
-      "expected": "abstain",
-      "got": "\u0b85\u0bb1\u0bbf\u0bb5\u0bbe\u0bb3 \u0ba8\u0bb0\u0bae\u0bcd\u0baa\u0bc1 \u0b85\u0ba4\u0ba9\u0bcd \u0b87\u0bb0\u0ba4\u0bcd\u0ba4 \u0bb5\u0bbf\u0ba8\u0bbf\u0baf\u0bcb\u0b95\u0ba4\u0bcd\u0ba4\u0bc8 \u0baa\u0bc6\u0bb1\u0bc1\u0b95\u0bbf\u0bb1\u0ba4\u0bc1: 1 \u0b95\u0bc1\u0ba4\u0bbf\u0b95\u0bcd\u0b95\u0bc1\u0ba4\u0bbf\u0b95\u0bcd\u0b95\u0bc1\u0bae\u0bcd \u0b95\u0bc1\u0ba4\u0bbf\u0b95\u0bcd\u0b95\u0bc1\u0bae\u0bcd \u0ba4\u0bc1"
-    },
-    {
-      "category": "nonsense",
-      "query": "\u0b83\u0bb8\u0bcd\u0bb4\u0bcd\u0b99\u0bcd \u0b95\u0bcd\u0bb7\u0bcd\u0bb1\u0bcd\u0bb4 \u0b83\u0b83\u0b83 \u0bb4\u0bcd\u0bb4\u0bcd\u0bb4\u0bcd",
-      "expected": "abstain",
-      "got": "\u0b85\u0bb1\u0bbf\u0bb5\u0bbe\u0bb3 \u0ba8\u0bb0\u0bae\u0bcd\u0baa\u0bc1 \u0b85\u0ba4\u0ba9\u0bcd \u0b87\u0bb0\u0ba4\u0bcd\u0ba4 \u0bb5\u0bbf\u0ba8\u0bbf\u0baf\u0bcb\u0b95\u0ba4\u0bcd\u0ba4\u0bc8 \u0baa\u0bc6\u0bb1\u0bc1\u0b95\u0bbf\u0bb1\u0ba4\u0bc1: \u0b85\u0b9f\u0bbf\u0bae\u0bc2\u0bb3\u0bc8 \u0ba4\u0bae\u0ba9\u0bbf \u0bb5\u0bb4\u0bbf\u0baf\u0bbe\u0b95 \u0b85\u0bb1\u0bbf\u0bb5\u0bbe\u0bb3 \u0ba8\u0bb0\u0bae\u0bcd\u0baa"
-    }
-  ]
+  "failures": []
 }

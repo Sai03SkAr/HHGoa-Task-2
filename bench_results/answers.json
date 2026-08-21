@@ -1,0 +1,83 @@
+{
+  "provider": "extractive+mock",
+  "rows": [
+    {
+      "lang": "en",
+      "n_scored": 189,
+      "n_answered": 189,
+      "n_abstained": 11,
+      "abstain_rate": 0.055,
+      "token_f1": 0.2461825282703001,
+      "exact_match": 0.026455026455026454,
+      "citation_validity": 0.9895287958115183,
+      "n_citations": 191,
+      "ungrounded_retractions": 0,
+      "grounding_fire_rate": 0.0,
+      "paths": {
+        "extractive": 153,
+        "full": 36
+      },
+      "latency_ms": {
+        "p50": 12.424167012795806,
+        "p70": 14.33375000488013,
+        "p90": 18.100875022355467,
+        "p95": 21.861457964405417,
+        "p100": 111.57812498277053,
+        "mean": 13.827990802528802,
+        "n": 200
+      }
+    },
+    {
+      "lang": "hi",
+      "n_scored": 193,
+      "n_answered": 193,
+      "n_abstained": 7,
+      "abstain_rate": 0.035,
+      "token_f1": 0.15365851189472113,
+      "exact_match": 0.0,
+      "citation_validity": 0.9796954314720813,
+      "n_citations": 197,
+      "ungrounded_retractions": 0,
+      "grounding_fire_rate": 0.0,
+      "paths": {
+        "full": 79,
+        "extractive": 114
+      },
+      "latency_ms": {
+        "p50": 14.073250000365078,
+        "p70": 16.680500004440546,
+        "p90": 21.046250010840595,
+        "p95": 22.353542037308216,
+        "p100": 582.6837079948746,
+        "mean": 17.809732932655606,
+        "n": 200
+      }
+    },
+    {
+      "lang": "ta",
+      "n_scored": 200,
+      "n_answered": 200,
+      "n_abstained": 0,
+      "abstain_rate": 0.0,
+      "token_f1": 0.045921242843087434,
+      "exact_match": 0.0,
+      "citation_validity": 0.9950248756218906,
+      "n_citations": 201,
+      "ungrounded_retractions": 0,
+      "grounding_fire_rate": 0.0,
+      "paths": {
+        "full": 178,
+        "extractive": 22
+      },
+      "latency_ms": {
+        "p50": 12.504124955739826,
+        "p70": 14.282250020187348,
+        "p90": 20.019249990582466,
+        "p95": 22.73295901250094,
+        "p100": 33.998665981926024,
+        "mean": 13.670085633639246,
+        "n": 200
+      }
+    }
+  ]
+}
