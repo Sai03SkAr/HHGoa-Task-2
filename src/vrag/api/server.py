@@ -61,8 +61,14 @@ class AskRequest(BaseModel):
 def build_state(max_docs: int | None = None) -> None:
     t0 = time.perf_counter()
     max_docs = max_docs or int(os.getenv("MAX_DOCS", "4000"))
-    docs, _ = load_corpus(os.getenv("CORPUS_DIR", "data/corpus"))
-    docs = docs[:max_docs]
+    # Stop reading at MAX_DOCS rather than parsing all 59,351 and slicing. The
+    # old form held the whole 175 MB corpus in RAM at startup, which put peak
+    # RSS at ~1.5 GB regardless of MAX_DOCS and made every small-instance host
+    # unreachable. Prefix truncation, so the indexed set is byte-identical to
+    # what the benchmarks measured. The eval queries are benchmark-only.
+    docs, _ = load_corpus(
+        os.getenv("CORPUS_DIR", "data/corpus"), max_docs=max_docs, load_queries=False
+    )
 
     encoder = get_encoder(os.getenv("ENCODER", "fastembed"))
     if hasattr(encoder, "warmup"):

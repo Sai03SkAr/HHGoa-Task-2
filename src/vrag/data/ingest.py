@@ -251,18 +251,55 @@ def save_corpus(docs: list[Document], queries: list[EvalQuery], out_dir: str | P
             f.write(json.dumps(q.to_json(), ensure_ascii=False) + "\n")
 
 
-def load_corpus(out_dir: str | Path = "data/corpus") -> tuple[list[Document], list[EvalQuery]]:
+def _stream_jsonl(path: Path, build, limit: int | None):
+    """Parse a JSONL file one line at a time, stopping at `limit` rows.
+
+    The obvious `read_text().splitlines()` costs three simultaneous copies of the
+    file - the decoded string, the list of lines, and the parsed objects - and
+    pays all three even when the caller wants the first 250 rows. `docs.jsonl` is
+    175 MB, so that mattered a great deal; see `load_corpus`.
+    """
+    out = []
+    if limit is not None and limit <= 0:
+        return out
+    with path.open(encoding="utf-8") as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            out.append(build(json.loads(line)))
+            if limit is not None and len(out) >= limit:
+                break
+    return out
+
+
+def load_corpus(
+    out_dir: str | Path = "data/corpus",
+    *,
+    max_docs: int | None = None,
+    load_queries: bool = True,
+) -> tuple[list[Document], list[EvalQuery]]:
+    """Load the built corpus.
+
+    `max_docs` stops reading after N documents instead of materialising all
+    59,351 and letting the caller slice. This is what makes the service
+    deployable on a small instance: the server only ever indexes `MAX_DOCS`
+    documents, but it used to parse the entire 175 MB file first, so peak RSS
+    was ~1.5 GB whether it wanted 250 documents or 4,000 - flat in corpus size,
+    because the corpus was never what dominated. Measured in
+    `bench_results/memory.json` via `scripts/measure_memory.py`.
+
+    The truncation is a prefix, exactly matching the `docs[:max_docs]` that every
+    caller previously applied, so the indexed document set - and therefore every
+    published retrieval number - is unchanged.
+
+    `load_queries=False` skips `queries.jsonl` entirely. The server never uses
+    the eval queries; only the benchmarks do.
+    """
     out_dir = Path(out_dir)
-    docs = [
-        Document(**json.loads(line))
-        for line in (out_dir / "docs.jsonl").read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
-    queries = [
-        EvalQuery.from_json(json.loads(line))
-        for line in (out_dir / "queries.jsonl").read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
+    docs = _stream_jsonl(out_dir / "docs.jsonl", lambda o: Document(**o), max_docs)
+    queries = _stream_jsonl(
+        out_dir / "queries.jsonl", EvalQuery.from_json, None if load_queries else 0
+    )
     return docs, queries
 
 

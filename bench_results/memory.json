@@ -1,0 +1,37 @@
+[
+  {
+    "max_docs": 250,
+    "docs": 250,
+    "chunks": 750,
+    "peak_rss_mb": 1081.1,
+    "build_s": 11.8
+  },
+  {
+    "max_docs": 500,
+    "docs": 500,
+    "chunks": 1500,
+    "peak_rss_mb": 1132.5,
+    "build_s": 23.4
+  },
+  {
+    "max_docs": 1000,
+    "docs": 1000,
+    "chunks": 3000,
+    "peak_rss_mb": 1193.3,
+    "build_s": 40.2
+  },
+  {
+    "max_docs": 2000,
+    "docs": 2000,
+    "chunks": 6000,
+    "peak_rss_mb": 1034.7,
+    "build_s": 76.9
+  },
+  {
+    "max_docs": 4000,
+    "docs": 4000,
+    "chunks": 12000,
+    "peak_rss_mb": 1098.9,
+    "build_s": 154.3
+  }
+]
