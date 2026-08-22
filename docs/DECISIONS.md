@@ -6,6 +6,67 @@ recorded here rather than quietly edited away.**
 
 ---
 
+## D-011 · The harness could still raise; now it cannot
+**Date:** Aug 22 · **Status:** fixed
+
+`harness/orchestrator.py` opens with "no path can raise: every failure maps to a
+typed refusal". That was not true. `first_working` raises `RuntimeError` when every
+provider fails, and nothing between it and the FastAPI handler caught it — so a
+total provider outage returned a 500 instead of a refusal.
+
+The terminal extractive tier made this unlikely, not impossible: `_generate` appends
+that tier only when no generator is *already* named `extractive`, so any caller
+supplying its own failing generator under that name removes the safety net entirely.
+Now wrapped, mapped to `UNGROUNDED_GENERATION`, and marked `generate_failed:*` in
+`degraded`. Regression test:
+`TestResilience::test_total_provider_failure_refuses_instead_of_raising`.
+
+**Worth stating plainly:** the docstring described the contract correctly and the
+code did not implement it. Documented behaviour that has no test is a claim, not a
+guarantee.
+
+---
+
+## D-010 · The extractive fast path was routing on RRF, not similarity
+**Date:** Aug 22 · **Status:** fixed · **Supersedes part of D-004**
+
+`PipelineConfig.fast_path_score = 0.032` was compared against `result.top_score` —
+the **fused RRF score**. This is precisely the bug recorded as #4 in progress.md
+(the retrieval gate thresholding RRF), surviving in a second place because it was
+never re-checked after the gate was fixed.
+
+RRF sums `1/(60+rank)`, so a hit ranked first by both retrievers scores
+`2/61 = 0.0328`, and one ranked first by dense alone scores `0.0164`. A threshold of
+0.032 therefore selected for **rank agreement between dense and BM25**, not for
+similarity to the question:
+
+| situation | RRF | routed to |
+|---|---|---|
+| dense rank 1, BM25 rank 1 | 0.0328 | extractive (skips LLM) |
+| dense rank 1, BM25 rank 4 | 0.0320 | extractive |
+| dense rank 1, BM25 rank 5 | 0.0318 | LLM |
+| dense rank 1, BM25 absent | 0.0164 | LLM |
+
+So a passage retrieved at cosine 0.95 that BM25 happened to disagree about went to
+the LLM, while one both retrievers weakly agreed on at cosine 0.55 skipped it.
+Inverted, and invisible: with no `GROQ_API_KEY` both branches are local, so nothing
+in the observable behaviour or the latency numbers exposed it.
+
+**Why it mattered enough to fix on deadline day:** the moment a Groq key is added —
+the first item on the remaining-work list — this decides whether the real model is
+called at all.
+
+Now reads `top_dense_score` (cosine) with a default of **0.75**, above the 0.775
+median cosine of a successful English retrieval and well clear of the 0.716 miss
+median (`bench_results/gate_discrimination.json`). Three regression tests pin the
+routing to the cosine scale.
+
+**Explicitly not calibrated.** Choosing this value properly requires comparing
+extractive against real LLM answers per score band, which needs a key. 0.75 is
+principled, not measured, and is labelled as such in the code.
+
+---
+
 ## D-009 · Tool-calling loop: built, but OFF by default
 **Date:** Aug 21 · **Status:** decided
 

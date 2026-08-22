@@ -83,7 +83,26 @@ class PipelineConfig:
     min_dense_score: float | None = None
     # Above this retrieval score, the top passage is a confident match and the
     # extractive path answers with no LLM call at all.
-    fast_path_score: float = 0.032
+    #
+    # This is a COSINE threshold, and it used to be an RRF one (0.032), which was
+    # the same mistake bug #4 fixed in the retrieval gate - caught here later
+    # because with no API key both branches are local and the defect is invisible.
+    #
+    # Why 0.032 was not a confidence test at all: RRF sums 1/(60+rank), so the top
+    # fused hit scores ~1/61 per retriever that ranked it first. 0.032 therefore
+    # selected for "dense AND BM25 both put this in their top ~4" - rank AGREEMENT
+    # between two retrievers, not similarity to the question. A query dense matched
+    # at cosine 0.95 but BM25 disagreed on went to the LLM; a query both retrievers
+    # weakly agreed on at cosine 0.55 skipped it. Exactly inverted.
+    #
+    # 0.75 sits above the median cosine of a successful English retrieval (0.775
+    # hit vs 0.716 miss, bench_results/gate_discrimination.json), so the fast path
+    # fires when the top passage is genuinely close to the question.
+    #
+    # NOT yet tuned against a real model: choosing this properly needs a measured
+    # comparison of extractive vs LLM answer quality per score band, which requires
+    # GROQ_API_KEY. Treat 0.75 as a principled default, not a calibrated one.
+    fast_path_score: float = 0.75
     # Tool-calling loop (harness/tools.py). OFF by default: each hop costs another
     # retrieval, and the 200ms core budget does not have room for one on every
     # request. Enable it for quality-first deployments, not for the latency demo.
@@ -310,17 +329,34 @@ class RAGHarness:
         # 6. Generate - fast path first, then the provider chain.
         used_fast_path = (
             self.config.enable_extractive_fast_path
-            and result.top_score >= self.config.fast_path_score
+            and result.top_dense_score >= self.config.fast_path_score
         )
-        with t("generate"):
-            if used_fast_path:
-                gen = self.extractive.generate(query, result.chunks, self.config.max_tokens)
-                provider = "extractive_fastpath"
-                if gen.text == INSUFFICIENT:
+        try:
+            with t("generate"):
+                if used_fast_path:
+                    gen = self.extractive.generate(query, result.chunks, self.config.max_tokens)
+                    provider = "extractive_fastpath"
+                    if gen.text == INSUFFICIENT:
+                        provider, gen = self._generate(query, result.chunks, timings, degraded)
+                        used_fast_path = False
+                else:
                     provider, gen = self._generate(query, result.chunks, timings, degraded)
-                    used_fast_path = False
-            else:
-                provider, gen = self._generate(query, result.chunks, timings, degraded)
+        except Exception as e:
+            # The module docstring promises "no path can raise: every failure maps
+            # to a typed refusal". `first_working` breaks that promise: it raises
+            # RuntimeError when every tier fails, and nothing above caught it, so a
+            # total provider outage surfaced as a 500 rather than as a refusal.
+            # The terminal extractive tier makes that unlikely, not impossible -
+            # and "unlikely" is not the contract the harness advertises.
+            degraded.append(f"generate_failed:{type(e).__name__}")
+            r = self._refuse(
+                GuardrailVerdict.block(
+                    RefusalReason.UNGROUNDED_GENERATION, f"All providers failed: {e}"
+                ),
+                query, timings, trace_id, transcript, degraded,
+            )
+            self._emit_trace(r, {"provider": "none"})
+            return r
 
         # The model's own abstention signal.
         if gen.text.strip() == INSUFFICIENT or not gen.text.strip():

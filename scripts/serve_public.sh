@@ -39,6 +39,7 @@ LOG_DIR="${LOG_DIR:-/tmp/vrag}"
 mkdir -p "$LOG_DIR"
 SERVER_LOG="$LOG_DIR/server.log"
 TUNNEL_LOG="$LOG_DIR/tunnel.log"
+URL_FILE="$LOG_DIR/public_url.txt"
 
 command -v cloudflared >/dev/null || {
   echo "cloudflared not found. Install it with:  brew install cloudflared" >&2
@@ -52,12 +53,13 @@ command -v cloudflared >/dev/null || {
   exit 1
 }
 
-SERVER_PID=""; TUNNEL_PID=""
+SERVER_PID=""; TUNNEL_PID=""; CAFFEINATE_PID=""
 cleanup() {
   echo
   echo "shutting down..."
   [ -n "$TUNNEL_PID" ] && kill "$TUNNEL_PID" 2>/dev/null || true
   [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
+  [ -n "$CAFFEINATE_PID" ] && kill "$CAFFEINATE_PID" 2>/dev/null || true
   wait 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
@@ -94,32 +96,99 @@ echo
 echo "health: $(curl -s -m 5 "http://127.0.0.1:$PORT/health")"
 echo
 echo "opening Cloudflare quick tunnel..."
-cloudflared tunnel --url "http://127.0.0.1:$PORT" --no-autoupdate > "$TUNNEL_LOG" 2>&1 &
-TUNNEL_PID=$!
 
-PUBLIC_URL=""
-for _ in $(seq 1 40); do
-  PUBLIC_URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$TUNNEL_LOG" 2>/dev/null | head -1 || true)
-  [ -n "$PUBLIC_URL" ] && break
-  if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
-    echo "tunnel died. Last 30 lines of $TUNNEL_LOG:" >&2; tail -30 "$TUNNEL_LOG" >&2; exit 1
+# Started as a function because the supervisor below has to be able to do it
+# again: a quick tunnel is a free anonymous service and Cloudflare drops them.
+start_tunnel() {
+  : > "$TUNNEL_LOG"
+  cloudflared tunnel --url "http://127.0.0.1:$PORT" --no-autoupdate > "$TUNNEL_LOG" 2>&1 &
+  TUNNEL_PID=$!
+  PUBLIC_URL=""
+  for _ in $(seq 1 40); do
+    PUBLIC_URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$TUNNEL_LOG" 2>/dev/null | head -1 || true)
+    [ -n "$PUBLIC_URL" ] && break
+    if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
+      echo "tunnel process died during startup. Last 30 lines of $TUNNEL_LOG:" >&2
+      tail -30 "$TUNNEL_LOG" >&2
+      return 1
+    fi
+    sleep 2
+  done
+  [ -n "$PUBLIC_URL" ] || { echo "no tunnel URL after 80s. See $TUNNEL_LOG" >&2; return 1; }
+  # Persist it: the URL is the submission artefact, and scrolled-away terminal
+  # output is a bad place to keep the one string the form needs.
+  echo "$PUBLIC_URL" > "$URL_FILE"
+  return 0
+}
+
+banner() {
+  echo
+  echo "======================================================================"
+  echo "  LIVE:  $PUBLIC_URL"
+  echo "======================================================================"
+  echo "  UI       $PUBLIC_URL/"
+  echo "  health   $PUBLIC_URL/health"
+  echo "  ask      curl -X POST $PUBLIC_URL/ask -H 'Content-Type: application/json' \\"
+  echo "             -d '{\"query\":\"what is a corporation\"}'"
+  echo
+  echo "  URL also saved to: $URL_FILE"
+  echo "  logs: $SERVER_LOG · $TUNNEL_LOG"
+  echo "  Ctrl-C to stop. The URL changes every run."
+  echo
+}
+
+start_tunnel || exit 1
+banner
+
+# Keep the Mac awake for as long as we are serving. This was previously a manual
+# `caffeinate -i` the operator had to remember in another terminal; a laptop that
+# sleeps mid-judging takes the demo down just as surely as a crash, so it is now
+# tied to the lifetime of the thing it is protecting.
+CAFFEINATE_PID=""
+if command -v caffeinate >/dev/null; then
+  caffeinate -i -w $$ &
+  CAFFEINATE_PID=$!
+  echo "  (holding the system awake via caffeinate for the life of this script)"
+  echo
+fi
+
+# ---------------------------------------------------------------------------
+# Supervisor. `wait "$SERVER_PID"` used to be the last line, which meant a tunnel
+# that died after startup produced NO output at all: the script sat there looking
+# healthy while the public URL was dead. During judging that is the single worst
+# failure mode available, because nobody finds out until someone reports a broken
+# link. Poll both halves instead, and shout when one goes.
+#
+# A restarted quick tunnel always gets a NEW hostname, so recovery cannot save an
+# already-submitted link. It is still worth doing: a working URL you can re-send
+# beats a dead one, and the banner reprints so the new address is easy to grab.
+# ---------------------------------------------------------------------------
+CHECK_EVERY="${CHECK_EVERY:-15}"
+while true; do
+  sleep "$CHECK_EVERY"
+
+  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+    echo >&2
+    echo "!! SERVER PROCESS DIED. Last 30 lines of $SERVER_LOG:" >&2
+    tail -30 "$SERVER_LOG" >&2
+    exit 1
   fi
-  sleep 2
+
+  if ! curl -sf -m 5 "http://127.0.0.1:$PORT/health" 2>/dev/null | grep -q '"ready":true'; then
+    echo >&2
+    echo "!! SERVER IS UP BUT NOT READY (/health failed). See $SERVER_LOG" >&2
+    continue
+  fi
+
+  if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
+    echo >&2
+    echo "!! TUNNEL DIED - the public URL is now dead. Restarting it..." >&2
+    if start_tunnel; then
+      echo "!! NEW URL (the old one will not come back):" >&2
+      banner
+    else
+      echo "!! could not reopen the tunnel. Server is still live on localhost:$PORT" >&2
+      echo "!! Fix the network and restart this script." >&2
+    fi
+  fi
 done
-
-[ -n "$PUBLIC_URL" ] || { echo "no tunnel URL after 80s. See $TUNNEL_LOG" >&2; exit 1; }
-
-echo
-echo "======================================================================"
-echo "  LIVE:  $PUBLIC_URL"
-echo "======================================================================"
-echo "  UI       $PUBLIC_URL/"
-echo "  health   $PUBLIC_URL/health"
-echo "  ask      curl -X POST $PUBLIC_URL/ask -H 'Content-Type: application/json' \\"
-echo "             -d '{\"query\":\"what is a corporation\"}'"
-echo
-echo "  logs: $SERVER_LOG · $TUNNEL_LOG"
-echo "  Ctrl-C to stop. The URL changes every run."
-echo
-
-wait "$SERVER_PID"

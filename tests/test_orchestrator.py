@@ -99,6 +99,51 @@ class TestGuardrailIntegration:
         assert h.answer("what is a corporation").abstained
 
 
+class TestExtractiveFastPath:
+    """The fast path must key off cosine similarity, never the fused RRF score.
+
+    RRF is rank-derived: the top hit scores ~1/(60+1) per retriever that ranked it
+    first, regardless of whether it is a perfect match or noise. Thresholding it
+    tested whether dense and BM25 AGREED, not whether anything relevant was found -
+    so a confidently-retrieved passage could be routed to the LLM while a weak one
+    skipped it. Invisible without an API key, because both tiers are local.
+    """
+
+    def _harness(self, **cfg):
+        chunks = [Chunk(chunk_id=i, text=t, doc_id=i) for i, t in CORPUS]
+        enc = HashingEncoder(128)
+        return RAGHarness(
+            HybridRetriever.build(chunks, enc), enc,
+            generators=[MockGenerator(canned="A corporation is a company. [p1]")],
+            config=PipelineConfig(min_dense_score=0.05, **cfg),
+        )
+
+    def test_high_cosine_takes_fast_path(self):
+        h = self._harness(fast_path_score=0.05)
+        r = h.answer("what is a corporation")
+        assert not r.abstained
+        assert r.path == "extractive", "confident retrieval should skip the LLM"
+
+    def test_low_cosine_goes_to_provider_chain(self):
+        # Threshold above any achievable cosine: nothing may take the fast path.
+        h = self._harness(fast_path_score=1.01)
+        r = h.answer("what is a corporation")
+        assert not r.abstained
+        assert r.path == "full", "weak retrieval should reach the provider chain"
+
+    def test_threshold_is_not_on_the_rrf_scale(self):
+        """The old default (0.032) was an RRF value; on the cosine scale it is
+        so low that everything qualifies. Pin that it no longer decides routing."""
+        h = self._harness(fast_path_score=0.032)
+        r = h.answer("what is a corporation")
+        top_dense = h.retriever.retrieve("what is a corporation", k=5).top_dense_score
+        # Cosines live in [0,1] and any real match clears 0.032, so this asserts
+        # the comparison is against cosine: were it still RRF (~0.033 at best),
+        # the routing would flip on rank agreement instead.
+        assert top_dense > 0.032
+        assert r.path == "extractive"
+
+
 class TestResilience:
     def test_falls_back_when_primary_generator_fails(self):
         chunks = [Chunk(chunk_id=i, text=t) for i, t in CORPUS]
@@ -123,6 +168,33 @@ class TestResilience:
         )
         r = h.answer("what is a corporation")
         assert not r.abstained and r.answer
+
+    def test_total_provider_failure_refuses_instead_of_raising(self):
+        """The 'no path can raise' contract, tested at the one place it broke.
+
+        `_generate` appends the terminal extractive tier only when no generator is
+        already named "extractive". A caller supplying its own failing generator
+        under that name therefore removes the safety net, every candidate raises,
+        and `first_working` propagates RuntimeError straight out of `answer()` -
+        a 500 where the harness documents a typed refusal.
+        """
+        class FailingExtractive:
+            name = "extractive"
+
+            def generate(self, *a, **k):
+                raise RuntimeError("extractive tier unavailable")
+
+        chunks = [Chunk(chunk_id=i, text=t) for i, t in CORPUS]
+        enc = HashingEncoder(128)
+        h = RAGHarness(
+            HybridRetriever.build(chunks, enc), enc,
+            generators=[FailingExtractive()],
+            config=PipelineConfig(enable_extractive_fast_path=False, min_dense_score=0.05),
+        )
+        r = h.answer("what is a corporation")
+        assert r.abstained
+        assert any("generate_failed" in d for d in r.degraded)
+        assert not r.answer.startswith("Traceback")
 
     def test_retriever_failure_degrades_to_refusal_not_crash(self):
         class Broken:
