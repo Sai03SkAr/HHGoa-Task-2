@@ -1,8 +1,10 @@
 """Generation providers: the shared OpenAI-compatible client, streaming, TTFT.
 
 No network. The transport is stubbed, so these assert the wire handling and the
-timing accounting - not that Groq or Cerebras behave as documented. Neither has
-ever been called with a real key; see PERSON_C.md C1.
+timing accounting - not that Groq or Cerebras behave as documented. Groq has since
+been exercised against a real key (see PERSON_C.md C1 and TestCitationLabelling
+below, whose expectations come from measured model behaviour); Cerebras still has
+not.
 """
 
 import io
@@ -11,7 +13,13 @@ import time
 import pytest
 
 from vrag.contracts import Chunk, RetrievedChunk
-from vrag.llm.base import ExtractiveGenerator, Generation
+from vrag.llm.base import (
+    ExtractiveGenerator,
+    Generation,
+    answer_language,
+    build_prompt,
+    restore_citations,
+)
 from vrag.llm.cerebras import CerebrasGenerator
 from vrag.llm.groq import GroqGenerator, MockGenerator
 from vrag.llm.openai_compat import OpenAICompatGenerator
@@ -153,6 +161,63 @@ class TestPromptContract:
     def test_stream_flag_is_set_when_streaming(self):
         p = GroqGenerator(api_key="k")._payload("q", chunks("c"), 160, stream=True)
         assert p["stream"] is True
+
+
+class TestCitationLabelling:
+    """Ordinal labels out, real chunk ids back in.
+
+    Measured against gpt-oss-20b (Aug 2026): handed a real chunk id like
+    `contextual_passage:p0:0`, the model cites `[p0]` every time, in all three
+    languages - 0/6 valid. Told explicitly to copy the id in full, it emits the
+    identical truncation. Handed `[1]`, it copies `[1]` and validity is 7/7.
+    """
+
+    def test_prompt_shows_ordinals_not_chunk_ids(self):
+        ids = [f"contextual_passage:p{i}:0" for i in range(2)]
+        cs = [
+            RetrievedChunk(chunk=Chunk(chunk_id=cid, text=f"body {i}"), score=0.5)
+            for i, cid in enumerate(ids)
+        ]
+        prompt = build_prompt("what is x", cs)
+        assert "[1] body 0" in prompt and "[2] body 1" in prompt
+        for cid in ids:
+            assert cid not in prompt
+
+    def test_prompt_names_the_answer_language_per_script(self):
+        """'Answer in the same language as the question' is an inference, and a
+        live model got it wrong - answering an English question in German."""
+        assert "Write the answer in English." in build_prompt("what is a corporation", chunks("c"))
+        assert "Write the answer in Hindi." in build_prompt("निगम क्या है", chunks("c"))
+        assert "Write the answer in Tamil." in build_prompt("நிறுவனம் என்றால் என்ன", chunks("c"))
+
+    def test_romanized_code_mixed_query_answers_in_english(self):
+        assert answer_language("mujhe corporation ka definition batao") == "English"
+
+    def test_ordinals_map_back_to_chunk_ids(self):
+        cs = chunks("a", "b", "c")
+        out = restore_citations("First. [1] Second. [3]", cs)
+        assert out == "First. [c0] Second. [c2]"
+
+    def test_full_width_brackets_map_too(self):
+        """A live model returned 【1】 on Hindi prompts; ASCII-only would miss it."""
+        assert restore_citations("उत्तर।【2】", chunks("a", "b")) == "उत्तर।[c1]"
+
+    def test_out_of_range_ordinal_is_left_alone(self):
+        """A citation pointing at a passage the model was never given is a real
+        defect. Clamping it would report a clean number for a broken answer."""
+        assert restore_citations("Claim. [9]", chunks("a", "b")) == "Claim. [9]"
+
+    def test_non_numeric_brackets_are_untouched(self):
+        assert restore_citations("see [note] and [c0]", chunks("a")) == "see [note] and [c0]"
+
+    def test_no_chunks_or_no_text_is_a_no_op(self):
+        assert restore_citations("[1]", []) == "[1]"
+        assert restore_citations("", chunks("a")) == ""
+
+    def test_generated_text_comes_back_with_chunk_ids(self):
+        """End to end through the transport: the model says [1], callers see [c0]."""
+        gen = StubStreamer(["The answer. ", "[1]"]).generate_streaming("q", chunks("ctx"))
+        assert gen.text == "The answer. [c0]"
 
 
 class TestExtractiveFallback:

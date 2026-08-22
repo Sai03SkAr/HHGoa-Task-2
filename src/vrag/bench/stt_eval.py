@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from vrag.bench.metrics import summarize_latencies
+from vrag.bench.translit import normalize_token
 from vrag.data.ingest import load_corpus
 from vrag.stt import ElevenLabsSTT, SarvamSTT
 from vrag.stt.base import STTProvider
@@ -129,10 +130,22 @@ def _normalize_words(text: str) -> list[str]:
     return [w for w in (_PUNCT_STRIP.sub("", t).lower() for t in text.split()) if w]
 
 
-def word_error_rate(reference: str, hypothesis: str) -> float:
-    """Standard WER: Levenshtein edit distance over words, normalized by reference length."""
+def word_error_rate(reference: str, hypothesis: str, translit: bool = False) -> float:
+    """Standard WER: Levenshtein edit distance over words, normalized by reference length.
+
+    `translit=True` additionally maps both sides through Devanagari->Latin
+    romanization and a canonical reduction (see bench/translit.py). It exists
+    for the code-mixed clips only, where the reference was hand-typed in Latin
+    and every provider correctly answers in native mixed script - so a
+    word-perfect transcription scores as almost entirely wrong. It is NOT the
+    default: for the en and hi clips both sides are already in one script, and
+    running a lossy reduction over them would hide real substitution errors.
+    """
     ref = _normalize_words(reference)
     hyp = _normalize_words(hypothesis)
+    if translit:
+        ref = [normalize_token(w) for w in ref]
+        hyp = [normalize_token(w) for w in hyp]
     if not ref:
         return 0.0 if not hyp else 1.0
     # DP edit distance (substitution, insertion, deletion), unit cost.
@@ -155,6 +168,12 @@ class ClipResult:
     latency_ms: float
     ok: bool
     error: str = ""
+    # Script-normalized WER. Equal to `wer` for single-script clips; for the
+    # code-mixed ones it is the number that reflects transcription accuracy
+    # rather than the Latin-vs-Devanagari gap. Both are reported, always -
+    # publishing only the lower one would be choosing the flattering metric.
+    wer_translit: float = 0.0
+    hypothesis: str = ""
 
 
 def run_provider(provider: STTProvider, rows: list[ManifestRow]) -> list[ClipResult]:
@@ -173,7 +192,9 @@ def run_provider(provider: STTProvider, rows: list[ManifestRow]) -> list[ClipRes
             t = provider.transcribe(audio, language=lang_code)
             latency_ms = (time.perf_counter() - t0) * 1000
             wer = word_error_rate(row.reference_text, t.text)
-            results.append(ClipResult(row.clip_id, provider.name, row.language, wer, latency_ms, ok=True))
+            wer_t = word_error_rate(row.reference_text, t.text, translit=True)
+            results.append(ClipResult(row.clip_id, provider.name, row.language, wer, latency_ms,
+                                      ok=True, wer_translit=wer_t, hypothesis=t.text))
         except Exception as e:  # noqa: BLE001 - report the failure per clip, keep going
             results.append(
                 ClipResult(row.clip_id, provider.name, row.language, wer=1.0, latency_ms=0.0,
@@ -193,6 +214,9 @@ def summarize(results: list[ClipResult]) -> dict:
             by_lang[lang] = {
                 "n": len(lang_ok),
                 "mean_wer": sum(r.wer for r in lang_ok) / len(lang_ok) if lang_ok else None,
+                "mean_wer_translit": (
+                    sum(r.wer_translit for r in lang_ok) / len(lang_ok) if lang_ok else None
+                ),
                 "latency_ms": summarize_latencies([r.latency_ms for r in lang_ok]) if lang_ok else None,
             }
         by_provider[provider] = {
@@ -217,15 +241,20 @@ def write_report(summary: dict, results: list[ClipResult], path: str) -> None:
         "  microphone was available where this was run. Real accents, mic",
         "  quality, and background noise are untested; this measures the",
         "  provider on clean synthetic audio, not the hardest real case.",
-        "- **hi-en (code-mixed) WER overstates real error.** The reference text",
+        "- **Read the script-normalized column for hi-en.** The reference text",
         "  was hand-authored in romanized Latin script (e.g. `\"mujhe corporation",
         "  ka definition batao\"`), but Scribe correctly returns native",
         "  mixed-script output - Hindi words in Devanagari, English words in",
         "  Latin (e.g. `\"मुझे corporation का definition बताओ।\"`). Word-for-word",
         "  that is a correct transcription; naive string WER scores it as mostly",
-        "  wrong because it never transliterates across scripts. Read the actual",
-        "  transcripts before trusting the hi-en number - a genuine per-clip",
-        "  error (e.g. \"glenoid\" heard as \"Glidoid\") is a small fraction of it.",
+        "  wrong because it never transliterates across scripts. The",
+        "  script-normalized column romanizes the Devanagari on both sides",
+        "  first (`bench/translit.py`), so it measures transcription accuracy",
+        "  rather than the script gap. Both columns are published: the raw one",
+        "  is what a naive scorer sees, the normalized one is what the provider",
+        "  actually got right. The normalized number is still not zero - some of",
+        "  the remainder is genuine error (e.g. \"glenoid\" heard as \"Glidoid\"),",
+        "  and some is a proper noun whose romanization is ambiguous.",
         "- **Sarvam is absent from this report if `SARVAM_API_KEY` was unset when",
         "  it ran** - this benchmark only scores providers with a live key",
         "  available; see the summary below for which ones actually ran.",
@@ -246,15 +275,15 @@ def write_report(summary: dict, results: list[ClipResult], path: str) -> None:
         lines.append("")
         lines.append(f"{s['n_ok']}/{s['n_total']} clips succeeded.")
         lines.append("")
-        lines.append("| language | n | mean WER | latency p50 | p70 | p100 |")
-        lines.append("|---|---|---|---|---|---|")
+        lines.append("| language | n | mean WER | WER (script-normalized) | latency p50 | p70 | p100 |")
+        lines.append("|---|---|---|---|---|---|---|")
         for lang, d in sorted(s["by_language"].items()):
             if d["n"] == 0:
-                lines.append(f"| {lang} | 0 | — | — | — | — |")
+                lines.append(f"| {lang} | 0 | — | — | — | — | — |")
                 continue
             lat = d["latency_ms"]
             lines.append(
-                f"| {lang} | {d['n']} | {d['mean_wer']:.3f} | "
+                f"| {lang} | {d['n']} | {d['mean_wer']:.3f} | {d['mean_wer_translit']:.3f} | "
                 f"{lat['p50']:.0f} ms | {lat['p70']:.0f} ms | {lat['p100']:.0f} ms |"
             )
         lines.append("")

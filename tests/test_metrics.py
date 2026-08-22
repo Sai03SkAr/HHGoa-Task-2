@@ -136,3 +136,41 @@ class TestAnswerMetrics:
         from vrag.bench.answer_eval import token_f1
 
         assert token_f1("", "something") == 0.0
+
+
+class TestGenerationEvalScoring:
+    """Scoring helpers for the corpus-free generation benchmark.
+
+    The language check exists because a live model answered the English question
+    "can h pylori cause vomiting" in fluent German, under a prompt that told it
+    to answer in the question's language.
+    """
+
+    def test_indic_answer_to_an_english_question_is_flagged(self):
+        from vrag.bench.generation_eval import answer_script_ok
+
+        assert answer_script_ok("en", "A corporation is a legal entity.")
+        assert not answer_script_ok("en", "निगम एक कानूनी इकाई है।")
+
+    def test_indic_answers_must_be_in_their_own_script(self):
+        from vrag.bench.generation_eval import answer_script_ok
+
+        assert answer_script_ok("hi", "निगम एक कानूनी इकाई है।")
+        assert not answer_script_ok("hi", "A corporation is a legal entity.")
+        assert answer_script_ok("ta", "நிறுவனம் என்பது ஒரு சட்டப்பூர்வ அமைப்பு.")
+        assert not answer_script_ok("ta", "निगम एक कानूनी इकाई है।")
+
+    def test_latin_proper_nouns_inside_an_indic_answer_are_allowed(self):
+        """Requiring a pure Indic answer would fail correct output: real Hindi
+        and Tamil answers carry Latin-script units and names."""
+        from vrag.bench.generation_eval import answer_script_ok
+
+        assert answer_script_ok("hi", "इसकी कीमत 400 USD है।")
+        assert answer_script_ok("ta", "இதன் விலை 400 USD ஆகும்.")
+
+    def test_chunk_id_in_a_citation_never_counts_as_wrong_language(self):
+        """`contextual_passage:p0:0` is Latin text inside every Hindi answer."""
+        from vrag.bench.generation_eval import answer_script_ok
+
+        assert answer_script_ok("hi", "निगम एक कानूनी इकाई है। [contextual_passage:p0:0]")
+        assert not answer_script_ok("en", "उत्तर। [contextual_passage:p0:0]")

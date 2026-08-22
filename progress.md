@@ -19,7 +19,7 @@ Companion docs: [CONTEXT.md](CONTEXT.md) (pick it up cold) · [plan.md](plan.md)
 ```bash
 uv venv --python 3.12 .venv
 uv pip install pydantic pytest fastapi uvicorn httpx numpy hnswlib fastembed datasets python-multipart
-PYTHONPATH=src .venv/bin/python -m pytest tests/     # 434 tests, offline, ~1s
+PYTHONPATH=src .venv/bin/python -m pytest tests/     # 484 tests, offline, ~1s
 ```
 
 Build the corpus (the parquet symlinks are machine-specific and untracked):

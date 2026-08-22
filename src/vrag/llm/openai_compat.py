@@ -26,7 +26,7 @@ import urllib.request
 from typing import Iterator
 
 from vrag.contracts import RetrievedChunk
-from vrag.llm.base import SYSTEM_PROMPT, Generation, build_prompt
+from vrag.llm.base import SYSTEM_PROMPT, Generation, build_prompt, restore_citations
 
 
 class OpenAICompatGenerator:
@@ -151,8 +151,12 @@ class OpenAICompatGenerator:
                 ttft_ms = (time.perf_counter() - t0) * 1000
             parts.append(piece)
         total_ms = (time.perf_counter() - t0) * 1000
+        # Ordinal citations -> real chunk ids. Done here, on both the streaming
+        # and blocking paths, so every caller of every OpenAI-compatible provider
+        # sees chunk ids and nothing downstream has to know the model was ever
+        # shown numbers. See `build_prompt` for why the numbers exist.
         return Generation(
-            text="".join(parts).strip(),
+            text=restore_citations("".join(parts).strip(), chunks),
             provider=f"{self.name}:{self.model}",
             ttft_ms=ttft_ms,
             total_ms=total_ms,
@@ -175,7 +179,7 @@ class OpenAICompatGenerator:
         with urllib.request.urlopen(req, timeout=self.timeout_s) as r:
             body = json.loads(r.read())
         dt = (time.perf_counter() - t0) * 1000
-        text = body["choices"][0]["message"]["content"].strip()
+        text = restore_citations(body["choices"][0]["message"]["content"].strip(), chunks)
         usage = body.get("usage", {})
         return Generation(
             text=text,

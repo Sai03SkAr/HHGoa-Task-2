@@ -1,0 +1,264 @@
+{
+ "what_this_is": "Validation set for bench/translit.py. NOT a provider benchmark and NOT a replacement for bench_results/STT.md, whose numbers are ElevenLabs Scribe. These hypotheses come from Groq whisper-large-v3 over the same 30 clips, collected because the transliteration normalizer had to be developed against real mixed-script output rather than an assumption about it.",
+ "provider": "groq:whisper-large-v3",
+ "clips": "bench_results/stt_clips/*.wav (gTTS-synthesized, see STT.md)",
+ "rows": [
+  {
+   "clip_id": "en_00",
+   "language": "en",
+   "reference": "what is hightail software",
+   "hypothesis": "which is Hytale software.",
+   "wer": 0.5,
+   "wer_translit": 0.5
+  },
+  {
+   "clip_id": "en_01",
+   "language": "en",
+   "reference": "can h. pylori cause vomiting",
+   "hypothesis": "Can H. pylori cause vomiting?",
+   "wer": 0.0,
+   "wer_translit": 0.0
+  },
+  {
+   "clip_id": "en_02",
+   "language": "en",
+   "reference": "costs to post job on indeed",
+   "hypothesis": "Costs to post job on Indeed",
+   "wer": 0.0,
+   "wer_translit": 0.0
+  },
+  {
+   "clip_id": "en_03",
+   "language": "en",
+   "reference": "what is esper",
+   "hypothesis": "Witter's Esper",
+   "wer": 0.6667,
+   "wer_translit": 0.6667
+  },
+  {
+   "clip_id": "en_04",
+   "language": "en",
+   "reference": "do you know who is master chief?",
+   "hypothesis": "Do you know who is Master Chief?",
+   "wer": 0.0,
+   "wer_translit": 0.0
+  },
+  {
+   "clip_id": "en_05",
+   "language": "en",
+   "reference": "what is the difference between a inventor and a innovator",
+   "hypothesis": "What is the difference between an inventor and an innovator?",
+   "wer": 0.2,
+   "wer_translit": 0.2
+  },
+  {
+   "clip_id": "en_06",
+   "language": "en",
+   "reference": "glenoid labral tear causes",
+   "hypothesis": "Glenoid labral tear causes",
+   "wer": 0.0,
+   "wer_translit": 0.0
+  },
+  {
+   "clip_id": "en_07",
+   "language": "en",
+   "reference": "what is the current price of etherium?",
+   "hypothesis": "What is the current price of Ethereum?",
+   "wer": 0.1429,
+   "wer_translit": 0.1429
+  },
+  {
+   "clip_id": "en_08",
+   "language": "en",
+   "reference": "benefits of hemp oil",
+   "hypothesis": "Benefits of hemp oil",
+   "wer": 0.0,
+   "wer_translit": 0.0
+  },
+  {
+   "clip_id": "en_09",
+   "language": "en",
+   "reference": "cost to get personal trainer certification",
+   "hypothesis": "Cost to get personal trainer certification.",
+   "wer": 0.0,
+   "wer_translit": 0.0
+  },
+  {
+   "clip_id": "hi_00",
+   "language": "hi",
+   "reference": "मार्ज़ाना क्या है",
+   "hypothesis": "मारजाना क्या है?",
+   "wer": 0.3333,
+   "wer_translit": 0.0
+  },
+  {
+   "clip_id": "hi_01",
+   "language": "hi",
+   "reference": "बिना ईश्वर के देहदेही",
+   "hypothesis": "बिना ईश्वर के देह देही",
+   "wer": 0.5,
+   "wer_translit": 0.5
+  },
+  {
+   "clip_id": "hi_02",
+   "language": "hi",
+   "reference": "पैसा बाजारों में क्या ब्याज दिया जा रहा है",
+   "hypothesis": "पैसा बाजारों में क्या ब्याज दिया जा रहा है?",
+   "wer": 0.0,
+   "wer_translit": 0.0
+  },
+  {
+   "clip_id": "hi_03",
+   "language": "hi",
+   "reference": "मोटर डिस्प्रेक्सिया क्या है",
+   "hypothesis": "मोटर डिस्प्रेक्सिया क्या है?",
+   "wer": 0.0,
+   "wer_translit": 0.0
+  },
+  {
+   "clip_id": "hi_04",
+   "language": "hi",
+   "reference": "कितना लोकप्रिय हिलेरी क्लिंटन है",
+   "hypothesis": "कितना लोगप्रिय हिलिरी क्लिंटन है?",
+   "wer": 0.4,
+   "wer_translit": 0.4
+  },
+  {
+   "clip_id": "hi_05",
+   "language": "hi",
+   "reference": "सहवर्ती दस्तावेज़ीकरण क्या है",
+   "hypothesis": "सहवर्ती दस्तावेजी करन क्या है?",
+   "wer": 0.5,
+   "wer_translit": 0.5
+  },
+  {
+   "clip_id": "hi_06",
+   "language": "hi",
+   "reference": "सिल्वरफास्ट क्या है",
+   "hypothesis": "सिल्व फास्ट क्या है?",
+   "wer": 0.6667,
+   "wer_translit": 0.6667
+  },
+  {
+   "clip_id": "hi_07",
+   "language": "hi",
+   "reference": "अंग्रेजी में कोनो क्या होता है",
+   "hypothesis": "अंग्रेजी में कोनो क्या होता है?",
+   "wer": 0.0,
+   "wer_translit": 0.0
+  },
+  {
+   "clip_id": "hi_08",
+   "language": "hi",
+   "reference": "अब हॉलमार्क फिल्मों की कीमत",
+   "hypothesis": "अब हॉलमाक फिल्मों की कीमत",
+   "wer": 0.2,
+   "wer_translit": 0.2
+  },
+  {
+   "clip_id": "hi_09",
+   "language": "hi",
+   "reference": "क्या अंतर्दृष्टि है",
+   "hypothesis": "क्या अंतरद्रिष्टी है?",
+   "wer": 0.3333,
+   "wer_translit": 0.3333
+  },
+  {
+   "clip_id": "hien_00",
+   "language": "hi-en",
+   "reference": "mujhe corporation ka definition batao",
+   "hypothesis": "मुझे Corporation का Definition बताओ।",
+   "wer": 0.6,
+   "wer_translit": 0.0
+  },
+  {
+   "clip_id": "hien_01",
+   "language": "hi-en",
+   "reference": "hemp oil ke benefits kya hain",
+   "hypothesis": "हेम्प ओयल के बेनिफिट्स क्या हैं?",
+   "wer": 1.0,
+   "wer_translit": 0.3333
+  },
+  {
+   "clip_id": "hien_02",
+   "language": "hi-en",
+   "reference": "personal trainer certification lene ka cost kitna hai",
+   "hypothesis": "Personal Trainer Certification लेने का कॉस्ट कितना है?",
+   "wer": 0.625,
+   "wer_translit": 0.125
+  },
+  {
+   "clip_id": "hien_03",
+   "language": "hi-en",
+   "reference": "aaj Ethereum ka price kya hai",
+   "hypothesis": "आज एथेरियम का प्राइस क्या है?",
+   "wer": 1.0,
+   "wer_translit": 0.3333
+  },
+  {
+   "clip_id": "hien_04",
+   "language": "hi-en",
+   "reference": "Master Chief kaun hai video game mein",
+   "hypothesis": "मास्टर चीफ कौन है विडियो गेम में?",
+   "wer": 1.0,
+   "wer_translit": 0.5714
+  },
+  {
+   "clip_id": "hien_05",
+   "language": "hi-en",
+   "reference": "job post karne ka Indeed pe kya charge hai",
+   "hypothesis": "जॉब पोस्ट करने का अंडीड पे क्या चार्ज है?",
+   "wer": 1.0,
+   "wer_translit": 0.2222
+  },
+  {
+   "clip_id": "hien_06",
+   "language": "hi-en",
+   "reference": "inventor aur innovator mein kya difference hai",
+   "hypothesis": "इन्वेंटर और इनवेटर में क्या डिफरेंस है?",
+   "wer": 1.0,
+   "wer_translit": 0.4286
+  },
+  {
+   "clip_id": "hien_07",
+   "language": "hi-en",
+   "reference": "H. pylori se vomiting ho sakti hai kya",
+   "hypothesis": "H. pylori से vomiting हो सकती है क्या?",
+   "wer": 0.625,
+   "wer_translit": 0.0
+  },
+  {
+   "clip_id": "hien_08",
+   "language": "hi-en",
+   "reference": "glenoid labral tear ke causes kya hote hain",
+   "hypothesis": "गलिनोईड लाबरल तै के कॉजिस क्या होते हैं?",
+   "wer": 1.0,
+   "wer_translit": 0.375
+  },
+  {
+   "clip_id": "hien_09",
+   "language": "hi-en",
+   "reference": "Hillary Clinton kitni popular hai",
+   "hypothesis": "हिलरी क्लिंटन कितनी पॉपूला है?",
+   "wer": 1.0,
+   "wer_translit": 0.6
+  }
+ ],
+ "by_language": {
+  "en": {
+   "n": 10,
+   "mean_wer": 0.151,
+   "mean_wer_translit": 0.151
+  },
+  "hi": {
+   "n": 10,
+   "mean_wer": 0.2933,
+   "mean_wer_translit": 0.26
+  },
+  "hi-en": {
+   "n": 10,
+   "mean_wer": 0.885,
+   "mean_wer_translit": 0.2989
+  }
+ }
+}

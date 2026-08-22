@@ -177,7 +177,7 @@ src/vrag/
   bench/ metrics · retrieval_eval · latency · guardrail_eval
   api/server.py     FastAPI: /ask /voice /health /latency /stats
 web/index.html      UI with mic capture + live latency HUD
-tests/              434 tests, fully offline (~1s)
+tests/              484 tests, fully offline (~1s)
 ```
 
 ### The design idea worth preserving
@@ -268,7 +268,7 @@ Every one has a regression test named after the failure.
 ```bash
 uv venv --python 3.12 .venv        # NOT 3.14 — wheel availability
 uv pip install pydantic pytest fastapi uvicorn httpx numpy hnswlib fastembed datasets python-multipart
-.venv/bin/python -m pytest tests/  # 434 tests, offline, ~1s
+.venv/bin/python -m pytest tests/  # 484 tests, offline, ~1s
 ```
 
 Run the server (**works with no API keys** — mocks stand in for STT and LLM):
@@ -288,7 +288,7 @@ MAX_DOCS=4000 PYTHONPATH=src .venv/bin/python -m uvicorn vrag.api.server:app --p
 
 ## 8. Current state (Aug 22, branch `main` — every branch merged in)
 
-**434 tests passing, zero failing.** Everything runs offline in ~1s.
+**484 tests passing, zero failing.** Everything runs offline in ~1s.
 
 | Requirement | State |
 |---|---|

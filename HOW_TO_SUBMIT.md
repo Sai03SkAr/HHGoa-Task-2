@@ -134,7 +134,7 @@ than a suspiciously perfect table.
 ### Also worth 15 seconds if you have room
 
 *"Adding a real language model on submission day broke three things that every one of
-our 440 tests passed on — because the tests asserted the wire format we believed in.
+our tests passed on — because the tests asserted the wire format we believed in.
 The most dangerous one only affected Hindi and Tamil: the model spent its token budget
 on hidden reasoning, so Indic answers came back empty and were silently refused, while
 English looked perfectly healthy."*

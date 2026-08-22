@@ -2,7 +2,7 @@
 
 **Updated 7:40 PM IST, Aug 22. Deadline 11:59 PM IST tonight. ~4h20m left. No resubmissions.**
 
-The code is finished, merged into `main`, pushed, and verified: **434 tests passing**,
+The code is finished, merged into `main`, pushed, and verified: **484 tests passing**,
 live server checked end to end in all three languages. Nothing below is waiting on me.
 
 Everything on this page needs a human — an account, a camera, a microphone, or a social

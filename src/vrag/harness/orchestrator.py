@@ -76,7 +76,40 @@ class StageBudgets:
 
     embed_ms: float = 40.0
     retrieve_ms: float = 40.0
-    generate_ms: float = 2500.0
+    # NOT a generation timeout. `call_with_retry` only checks a deadline *before*
+    # starting an attempt and never interrupts one in flight, so this decides one
+    # thing: after a failed attempt, is there still budget to start a RETRY. The
+    # hard cap on a single call is the provider's own `timeout_s` (8s).
+    #
+    # 2500 was picked before any real generation existed, and REMAINING_WORK
+    # called it "~6x looser than needed" by comparing it to a 410ms TTFT. That
+    # comparison is wrong twice over: TTFT is not the generation total, and this
+    # budget is not a generation timeout.
+    #
+    # Measured instead, two runs of n=36 live gpt-oss-20b streams over the real
+    # grounded prompt, all three languages, 0 errors in either
+    # (bench_results/GENERATION.md holds the second):
+    #
+    #            p50     p70     p90      p95      p100
+    #   run A    477ms   559ms   1401ms   1476ms   2122ms
+    #   run B    495ms   525ms    646ms    692ms    702ms
+    #
+    # The spread between two identical runs an hour apart is the point: the p90
+    # moved by 2.2x on network conditions alone. A budget fitted to run B would
+    # have been wrong by lunchtime, so this is set from the worse run.
+    #
+    # 1500 sits just above run A's p90. The reasoning is about what a failure
+    # TIME means:
+    # a provider that fails inside ~1.5s failed fast - a 4xx, a refused
+    # connection, a Cloudflare block - and those are exactly the transient
+    # failures a retry fixes. A failure later than that is a slow or overloaded
+    # path, where retrying the same provider mostly doubles the damage; falling
+    # through to the next tier is both faster and likelier to work.
+    #
+    # Worst case is still 1500 + 8000 (a retry that hangs to the wire timeout)
+    # before the next provider is tried. Lowering the providers' timeout_s from
+    # 8s is the remaining lever on that tail; 8s has never been hit in a live run.
+    generate_ms: float = 1500.0
     total_core_ms: float = 200.0
 
 
