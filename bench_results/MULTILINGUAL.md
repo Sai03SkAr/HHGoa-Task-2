@@ -229,27 +229,31 @@ PYTHONPATH=src python -m vrag.bench.gate_eval --queries 200 --docs 4000 \
 
 | lang | thr | hit@5 | **AUC** | verdict | hit median | miss median | gap | abstains on hit | **abstains on miss** |
 |---|---|---|---|---|---|---|---|---|---|
-| en | 0.55 | 0.815 | **0.616** | very weak | 0.775 | 0.716 | +0.059 | 2.5% | **18.9%** |
+| en | 0.55 | 0.820 | **0.601** | very weak | 0.775 | 0.749 | +0.026 | 3.0% | **16.7%** |
 | hi | 0.51 | 0.640 | **0.679** | weak | 0.740 | 0.667 | +0.073 | 1.6% | **5.6%** |
-| **ta** | 0.51 | 0.300 | **0.489** | **none — arbitrary** | 0.824 | 0.825 | **−0.001** | 0.0% | **0.0%** |
+| **ta** | 0.51 | 0.305 | **0.491** | **none — arbitrary** | 0.824 | 0.824 | **+0.001** | 0.0% | **0.7%** |
+
+> Re-run Aug 22 on the same configuration. HNSW is approximate, so figures move by
+> ~0.015 between runs (English AUC 0.616 → 0.601 here); the *verdicts* are stable and
+> nothing in the argument below depends on the third decimal place.
 
 ### Tamil: the threshold cannot fire, and could not be made to
 
 Three facts, each sufficient on its own:
 
-1. **AUC 0.489 is below chance.** The score carries no information about whether
+1. **AUC 0.491 is below chance.** The score carries no information about whether
    retrieval succeeded. Tamil misses score *marginally higher* than Tamil hits
-   (mean 0.8150 vs 0.8113; median 0.8250 vs 0.8241).
-2. **The distributions do not merely overlap — they coincide.** The lowest-scoring
-   Tamil *miss* is **0.5638**, higher than the lowest-scoring Tamil *hit* (**0.5586**).
-   With a threshold of 0.51, every one of the 200 queries clears the bar. **No Tamil
-   query can be refused by this gate, ever.**
+   (mean 0.8139 vs 0.8119; median 0.8235 vs 0.8241).
+2. **The distributions do not merely overlap — they coincide.** Tamil hits span
+   0.559–0.989 and Tamil misses span 0.468–0.997: the miss population contains the hit
+   population. At the 0.51 threshold exactly **one** of 139 misses falls below the bar,
+   and it is a lone outlier, not a signal — 138 of 139 clear it.
 3. **No threshold value repairs it.** Raising it to catch misses starts discarding
    hits at the same rate, because the two populations are the same population. That
    is what an AUC of 0.5 means, and it is why the fix cannot come from calibration.
 
-**Consequence, stated plainly: 140 of 200 Tamil queries (70%) retrieved nothing
-relevant, and the system answered confidently on every single one.** That is the exact
+**Consequence, stated plainly: 139 of 200 Tamil queries (70%) retrieved nothing
+relevant, and the system answered confidently on 138 of them.** That is the exact
 failure requirement #6 exists to prevent, and the guardrail table in §2 — where Tamil
 scores a flawless 1.000 F1 and 0.0% false-abstention — actively conceals it.
 
@@ -288,17 +292,17 @@ failure**, and those are different claims.
 looked possibly *too generous*, so Tamil was to be measured at base 0.55 with no offset
 before the offset could be claimed necessary.
 
-The distribution answers it without a new run. **The lowest score across all 200 Tamil
-queries — hits and misses together — is 0.5586.**
+The distribution answers it without a new run. **The lowest Tamil *hit* scores 0.5586,
+and only one of 139 misses (0.4683) falls below the threshold at all.**
 
 | Tamil threshold | refuses anything? |
 |---|---|
-| 0.51 (base 0.55 + offset) | **no** |
-| 0.55 (base, offset removed) | **no** — 0.5586 still clears it |
-| 0.60 | yes — but at AUC 0.489 it refuses hits and misses indiscriminately |
+| 0.51 (base 0.55 + offset) | **1 query in 200** — a lone outlier, not a signal |
+| 0.55 (base, offset removed) | **1 query in 200** — 0.5586 still clears it |
+| 0.60 | yes — but at AUC 0.491 it refuses hits and misses indiscriminately |
 
-So the offset **changes nothing for Tamil**: both 0.51 and 0.55 sit below the entire
-Tamil score distribution. It is neither too generous nor correctly calibrated; it is
+So the offset **changes essentially nothing for Tamil**: 0.51 and 0.55 refuse the same
+single query out of 200. It is neither too generous nor correctly calibrated; it is
 inert, exactly like the gate it feeds. Removing it would be safe and equally pointless.
 The only threshold that *would* fire (0.60+) fires at random, because the score it reads
 carries no relevance information.
@@ -333,14 +337,101 @@ them helps. The fix has to introduce a signal that does not exist yet.
 *(Note: AUC moves ±0.007 between runs — HNSW graph construction is not deterministic.
 The conclusions here are all far larger than that variance.)*
 
+---
+
+## 4b. The second candidate fix: anchor-language scoring — **tried, measured, insufficient**
+
+*(Aug 22. Reproduce: `python -m vrag.bench.gate_eval --queries 200 --docs 4000
+--langs en,hi,ta --index-langs hi,ta`, then read the `AUC anchor` column.)*
+
+§4 diagnosed the mechanism precisely: a Tamil query is compared against an **aligned
+Tamil** passage, so it is a same-language comparison that scores high on surface
+similarity regardless of relevance. That diagnosis suggests its own fix — if
+same-language comparison is what destroys the signal, then score the comparison that
+*isn't* same-language.
+
+The corpus is English-anchored. The Indic renderings exist so retrieval can **find**
+things; there is no reason the **confidence** judgment has to use them. So: build a
+second HNSW index over English chunks only, and ask how well the query matches English.
+
+**Implemented and measured.** `RetrievalResult.anchor_dense_score`, one extra k=1 probe
+over a third of the corpus, reusing vectors already computed — no extra encoding, a few
+MB against the encoder's 795 MB, and inside the existing 1.8 ms `retrieve` stage.
+
+| lang | AUC (native) | **AUC (anchor)** | change | verdict |
+|---|---|---|---|---|
+| en | 0.601 | 0.605 | +0.004 | unchanged (English *is* the anchor) |
+| hi | 0.679 | 0.680 | +0.001 | unchanged |
+| **ta** | **0.491** | **0.555** | **+0.064** | real, reproducible — **and still not enough** |
+
+### Why +0.064 is not a fix
+
+On this project's own verdict scale, 0.555 is still "very weak", one step above
+"arbitrary". The threshold sweep shows what that means in practice — Tamil's
+false-abstention rate and its miss-catch rate rise **together**:
+
+| anchor threshold | ta false-abstain | ta misses caught |
+|---|---|---|
+| 0.40 | 16.4% | 21.6% |
+| 0.45 | 43.3% | 42.9% |
+| 0.50 | 65.0% | 76.4% |
+
+At 0.45 it refuses 43.3% of answerable Tamil questions to catch 42.9% of unanswerable
+ones. **That is the diagonal — the performance of refusing at random.** Shipping it
+would trade silent wrong answers for arbitrary refusals, which §4 already warned is not
+an improvement.
+
+Variants were tried and none crosses into usable territory (all at 4,000 docs / 200
+queries, Tamil AUC): per-query-normalised anchor score `z_en` **0.595**, anchor score of
+the align-group chosen by the native match **0.581**, mean of anchor and native
+**0.593**, top-1 minus the 10th-best **0.547**. The best of them, 0.595, is still below
+the 0.65 bar this repo calls merely "weak".
+
+### The methodological result, which matters more than the fix
+
+An earlier run of this same experiment at **1,500 docs / 78 queries** put Tamil anchor
+AUC at **0.669** — comfortably "weak", enough to look shippable. At full scale it is
+0.553. **It did not replicate.**
+
+That gap is the most useful thing this section produced. A 78-query sample gives a
+standard error around ±0.07 on an AUC in this range, which is exactly the size of the
+effect being claimed; the promising number was sampling noise wearing the shape of a
+result. Had it shipped on the strength of the small run, Tamil would have gained a
+refusal policy that refuses at random, and the guardrail table would have looked
+*better* while the system got worse — the same failure §4 caught in the first place.
+
+Two independent checks were run before accepting the negative result:
+- **Not an HNSW artifact.** Computing the anchor score exhaustively with a dense matrix
+  product gives an identical 0.553, so approximate search is not losing the signal.
+- **The control behaves as predicted.** Scoring Tamil against *Tamil-only* chunks gives
+  0.488 — chance, as §4's mechanism says it must be. The diagnosis is right; it just
+  does not yield enough signal to act on.
+
+### What was kept
+
+The anchor index and `anchor_dense_score` stay, and `gate_eval` reports the column
+permanently. **`USE_ANCHOR_SCORE = False`** — off on measurement, not on caution.
+It costs almost nothing, it is the scaffolding an answerability check plugs into, and
+keeping it measured means the next person does not have to rediscover that it is
+insufficient.
+
+One behaviour change did fall out of this: **the extractive fast path is now disabled
+for Tamil.** Tamil's cosines are the highest of any language while its gate signal sits
+at chance, so a cosine-thresholded fast path fires on 73% of Tamil queries, 70% of which
+retrieved nothing relevant. Skipping the model on those discards the only remaining
+component that can read the passage and answer `INSUFFICIENT_CONTEXT`. English and Hindi
+keep the fast path; their signals work.
+
+---
+
 ### What would actually fix it
 
-Not a threshold, and not the margin. A **new signal** is required:
+Not a threshold, not the margin, and not the anchor score. A **new signal** is required:
 
 - **An answerability check** — the third option in `PERSON_B.md` B2, and now the leading
   candidate. Ask *"does this passage contain an answer"* rather than *"is this passage
   similar"*, via a small cross-encoder over the top-1 result. Budget ≤20 ms against a
-  14.3 ms core-RAG P50, and measure it before shipping — a 30 ms reranker would triple
+  10.4 ms core-RAG P50, and measure it before shipping — a 30 ms reranker would quadruple
   the core clock and break requirement #3.
 - **A Tamil-stronger encoder** (LaBSE, IndicBERT-family). This attacks the upstream
   cause: Tamil hit@5 of 0.300 is what generates 140 misses in the first place, and

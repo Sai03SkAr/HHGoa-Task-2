@@ -19,12 +19,26 @@ idle machine · encoder warmed before timing · **cold and warm cache reported s
 
 | Metric | P50 | P70 | P100 | Target | Result |
 |---|---|---|---|---|---|
-| **Core RAG (T1→T2)** | **14.26 ms** | **16.74 ms** | **172.56 ms** | < 200 ms | ✅ **pass, including P100** |
-| Retrieval only | 1.76 ms | 2.66 ms | 6.08 ms | < 25 ms | ✅ pass |
-| Warm cache | 10.16 ms | 11.64 ms | 18.79 ms | < 50 ms | ✅ pass |
+| **Core RAG (T1→T2)** | **10.41 ms** | **11.59 ms** | **49.43 ms** | < 200 ms | ✅ **pass, including P100** |
+| Retrieval only | 1.80 ms | 2.29 ms | 7.62 ms | < 25 ms | ✅ pass |
+| Warm cache | 8.10 ms | 8.97 ms | 15.12 ms | < 50 ms | ✅ pass |
 
 **Every percentile passes, including P100** — the true maximum across 200 queries, not
 p99. There is no tail hiding behind an average here.
+
+> **These numbers were re-measured on Aug 22 and they moved.** The previous published
+> figures were P50 14.26 / P70 16.74 / **P100 172.56**. The P50 change is modest; the
+> P100 collapsing from 172.6 ms to 49.4 ms is the interesting one, and it is almost
+> certainly not a code improvement — it is the CPU-contention artifact this file's own
+> setup line warns about. The old cold `embed` P100 was **165.13 ms** against a P90 of
+> 17.31: a single sample 10× the rest of its own distribution, which is what a busy
+> machine looks like, not what an ONNX forward pass looks like.
+>
+> P100 is one sample by definition and it stays noisy — two consecutive clean runs gave
+> 38.69 ms and 49.43 ms. **Quote P50 and P70 as the stable figures and treat P100 as a
+> bound, not a measurement.** The conservative reading, and the one to say out loud, is
+> that core RAG is ~10–11 ms typical and has never been observed above ~50 ms on an
+> idle machine.
 
 ---
 
@@ -32,26 +46,30 @@ p99. There is no tail hiding behind an average here.
 
 | stage | P50 | P70 | P90 | P100 | mean | n |
 |---|---|---|---|---|---|---|
-| input_gate | 0.01 | 0.01 | 0.03 | 1.42 | 0.02 | 200 |
-| **embed** | **11.81** | **14.08** | **17.31** | **165.13** | 13.42 | 200 |
-| cache_lookup | 0.13 | 0.16 | 0.33 | 0.96 | 0.17 | 200 |
-| **retrieve** | **1.76** | **2.66** | **3.60** | **6.08** | 1.98 | 200 |
-| retrieval_gate | 0.01 | 0.01 | 0.03 | 0.29 | 0.02 | 200 |
-| generate | 0.10 | 0.11 | 0.20 | 0.86 | 0.11 | 187 |
-| grounding_check | 0.10 | 0.12 | 0.20 | 0.47 | 0.12 | 187 |
-| **CORE RAG** | **14.26** | **16.74** | **20.66** | **172.56** | 15.71 | 200 |
+| input_gate | 0.04 | 0.04 | 0.04 | 0.28 | 0.04 | 200 |
+| **embed** | **8.33** | **9.18** | **10.78** | **45.75** | 8.81 | 200 |
+| cache_lookup | 0.10 | 0.13 | 0.16 | 0.52 | 0.11 | 200 |
+| **retrieve** | **1.80** | **2.29** | **3.18** | **7.62** | 1.86 | 200 |
+| retrieval_gate | 0.01 | 0.01 | 0.01 | 0.03 | 0.01 | 200 |
+| generate | 0.10 | 0.10 | 0.12 | 0.17 | 0.10 | 187 |
+| grounding_check | 0.09 | 0.10 | 0.11 | 0.16 | 0.09 | 187 |
+| **CORE RAG** | **10.41** | **11.59** | **13.65** | **49.43** | 10.92 | 200 |
+
+`retrieve` now includes the anchor-language probe added for the Tamil abstention work
+(`bench_results/MULTILINGUAL.md` §4b) — a second k=1 HNSW query over a third of the
+corpus. It is inside the 1.80 ms above; retrieval did not get measurably slower.
 
 ## Warm cache — per stage
 
 | stage | P50 | P70 | P90 | P100 | n |
 |---|---|---|---|---|---|
-| embed | 10.07 | 11.51 | 14.33 | 18.72 | 200 |
-| cache_lookup | 0.01 | 0.01 | 0.03 | 0.46 | 200 |
-| retrieve | 1.67 | 1.83 | 2.96 | 3.30 | **13** |
-| **CORE RAG** | **10.16** | **11.64** | **14.36** | **18.79** | 200 |
+| embed | 8.04 | 8.90 | 10.17 | 15.07 | 200 |
+| cache_lookup | 0.00 | 0.01 | 0.01 | 0.18 | 200 |
+| retrieve | 1.89 | 1.93 | 2.33 | 2.44 | **13** |
+| **CORE RAG** | **8.10** | **8.97** | **10.71** | **15.12** | 200 |
 
 `retrieve` runs only 13 times out of 200 warm: the semantic cache absorbed the other
-187, which is what a **29% faster P50** and a **9× tighter P100** (172.6 → 18.8 ms) buy.
+187, which is what a **22% faster P50** and a **3.3× tighter P100** (49.4 → 15.1 ms) buy.
 
 ---
 

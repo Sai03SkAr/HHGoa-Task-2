@@ -42,10 +42,15 @@ You need **two separate videos**:
 **Two things you must say correctly in the videos.** Getting these wrong is worse than
 not mentioning them, because a judge will check:
 
-> **On speed:** say the core search is **14.3 milliseconds typical, 172.6 worst case**,
-> and say plainly that the full voice-to-answer time including speech recognition is
-> **about 450–700 milliseconds**.
+> **On speed:** say the core search is **about 10 milliseconds typical** (10.4 ms P50,
+> 11.6 ms P70), and say plainly that the full voice-to-answer time including speech
+> recognition is **about 450–700 milliseconds**.
 > **Do NOT say "under 200 milliseconds end to end."** It isn't true.
+>
+> ⚠️ **These numbers changed today.** Older notes in the repo said "14.3 ms typical,
+> 172.6 ms worst case". I re-measured on an idle machine and that 172.6 was a
+> CPU-contention artifact, not real. If anyone already scripted the old figures,
+> re-record that line. Don't quote a worst-case number at all — it swings run to run.
 
 > **On safety:** do **not** say the safety filters are 100%. Say this instead:
 > *"Attack inputs — prompt injection, unsafe requests, out-of-scope questions, gibberish

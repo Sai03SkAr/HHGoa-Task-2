@@ -86,7 +86,7 @@ before anyone quotes a real-LLM number.
 
 ## C3. Real end-to-end latency (~2 h)
 
-We have P50/P70/P100 for core RAG (14.3 / 16.7 / 172.6 ms). We do **not** have it with a
+We have P50/P70/P100 for core RAG (10.4 / 11.6 / 49.4 ms). We do **not** have it with a
 real model in the loop.
 
 ```bash

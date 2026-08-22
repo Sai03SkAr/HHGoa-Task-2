@@ -1,7 +1,7 @@
 # Progress Tracker
 
 **Last updated:** Aug 22, 2026 · branch **`main`** — every branch is now merged into it
-**Test status: 415 passing, 0 failing**, fully offline
+**Test status: 430 passing, 0 failing**, fully offline
 
 All five branches (`sai`, `sai-person-c`, `johniton`, `harsh`, `origin/sai`) were
 ancestors of `harsh`, so `main` fast-forwarded to it with no conflicts and nothing
@@ -19,7 +19,7 @@ Companion docs: [CONTEXT.md](CONTEXT.md) (pick it up cold) · [plan.md](plan.md)
 ```bash
 uv venv --python 3.12 .venv
 uv pip install pydantic pytest fastapi uvicorn httpx numpy hnswlib fastembed datasets python-multipart
-PYTHONPATH=src .venv/bin/python -m pytest tests/     # 415 tests, offline, ~1s
+PYTHONPATH=src .venv/bin/python -m pytest tests/     # 430 tests, offline, ~1s
 ```
 
 Build the corpus (the parquet symlinks are machine-specific and untracked):
@@ -49,10 +49,10 @@ Run on a **public HTTPS URL** (needs `brew install cloudflared`, no account, no 
 |---|---|---|---|
 | 1 | Speech-to-text | 🟢 **ElevenLabs live-verified** | Real key, real API calls: English + Hindi transcribed correctly, request contract confirmed, a real confidence-leak bug found and fixed (non-speech audio was passing the low-confidence gate as a fake transcript). 30-clip WER benchmark run: **en 0.034 · hi 0.245 · hi-en 0.587** — [bench_results/STT.md](bench_results/STT.md) explains why hi-en overstates real error. **Open:** clips are gTTS-synthesized, not human speech; Sarvam is implemented but has never made a live call. |
 | 2 | Chunking (vast) | 🟢 **done** | 9 strategies, 12 configs, scored against real `is_selected` labels — [RETRIEVAL.md](bench_results/RETRIEVAL.md) · [MULTILINGUAL.md](bench_results/MULTILINGUAL.md) |
-| 3 | < 200ms | 🟢 **PASS on the core clock** | core RAG P50 **14.3 ms** / P70 16.7 / P100 172.6. Scope is stated explicitly, never as a bare number — [docs/LATENCY.md](docs/LATENCY.md). **Real-LLM number still unmeasured** (no key). |
+| 3 | < 200ms | 🟢 **PASS on the core clock** | core RAG P50 **10.4 ms** / P70 11.6 / P90 13.7 (re-measured Aug 22; the old P100 172.6 was CPU contention, see [LATENCY.md](bench_results/LATENCY.md)). Scope is stated explicitly, never as a bare number — [docs/LATENCY.md](docs/LATENCY.md). **Real-LLM number still unmeasured** (no key). |
 | 4 | P50/P70/P100 | 🟢 **done** | per-stage, cold+warm, 200 queries; live `/latency` from persisted traces |
 | 5 | Harness | 🟢 **done** | typed stages, retry, circuit breaker, real Groq→Cerebras→extractive chain, tool loop, SSE streaming, JSONL trace persistence |
-| 6 | Guardrails | 🟡 **strong on adversarial, weak on retrieval failure** | injection/unsafe/out-of-corpus/nonsense **100% in en+hi+ta**. But abstention on *genuine retrieval failure* is weak (en AUC 0.616, hi 0.679) and **non-functional in Tamil (0.489, below chance)** — [MULTILINGUAL.md §4](bench_results/MULTILINGUAL.md). See §5. |
+| 6 | Guardrails | 🟡 **strong on adversarial, weak on retrieval failure** | injection/unsafe/out-of-corpus/nonsense **100% in en+hi+ta**. But abstention on *genuine retrieval failure* is weak (en AUC 0.601, hi 0.679) and **non-functional in Tamil (0.491, below chance)**. A fix was implemented and measured on Aug 22 — anchor-language scoring, Tamil 0.491→0.555 — and **rejected as insufficient**: [MULTILINGUAL.md §4b](bench_results/MULTILINGUAL.md). See §5. |
 
 Legend: 🟢 done · 🟡 partial/qualified · 🔴 not started
 
@@ -65,7 +65,7 @@ running the merged system, not only the suite:
 
 | Check | Result |
 |---|---|
-| Full test suite | ✅ 415 passing, 0 failing |
+| Full test suite | ✅ 430 passing, 0 failing |
 | Server boot, 3-language index | ✅ `{"ready":true,"languages":["en","hi","ta"]}` |
 | `/ask` English · Hindi · Tamil | ✅ all answer; Tamil retrieves a weak passage (expected, R@5 0.299) |
 | Guardrails: injection ×3 langs | ✅ all refused, `reason=injection` |
@@ -122,9 +122,13 @@ linguistic distance from English. Retrieval latency stays flat at ~10–13 ms p5
 ### Answer quality (extractive path — no LLM has run)
 | lang | token F1 | exact match | citation validity |
 |---|---|---|---|
-| en | 0.246 | 0.026 | 0.990 |
-| hi | 0.154 | 0.000 | 0.980 |
-| ta | 0.046 | 0.000 | 0.995 |
+| en | 0.241 | 0.016 | 0.989 |
+| hi | 0.175 | 0.000 | 0.980 |
+| ta | 0.083 | 0.000 | 0.980 |
+
+> Re-measured Aug 22 after the keyless generator tier changed from `MockGenerator`
+> (first sentence of the top chunk) to the real `ExtractiveGenerator` (best
+> query-overlap sentence). Hindi +14% and Tamil +80%; English essentially flat.
 
 > The **grounding/hallucination rate is vacuous and must not be quoted.** The extractive
 > path copies context verbatim, so it is grounded by construction and cannot hallucinate.

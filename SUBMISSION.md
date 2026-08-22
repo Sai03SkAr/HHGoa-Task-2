@@ -52,7 +52,7 @@ gitignored 175 MB corpus, so budget time to fix and verify the build first.
 ## Two rules for both videos
 
 **1. State the latency framing exactly as written in [docs/LATENCY.md](docs/LATENCY.md):**
-core RAG P50 **14.3 ms** / P100 **172.6 ms**, and say plainly that true voice-to-answer
+core RAG P50 **10.4 ms** / P70 **11.6 ms**, and say plainly that true voice-to-answer
 including STT and a real LLM is **~450–700 ms**.
 
 **Do not claim an unqualified "under 200 ms end to end."** It isn't true, a judge will
@@ -77,7 +77,7 @@ suspiciously perfect table. Detail: [bench_results/MULTILINGUAL.md §4](bench_re
 > videos, the 18 posts, the form, and the exact order to start the live link in.
 > Work from that file; this one is the technical record.
 
-- [x] `pytest tests/` green — **420 passing, 0 failing** (Aug 22, on merged `main`)
+- [x] `pytest tests/` green — **430 passing, 0 failing** (Aug 22, on merged `main`)
 - [x] All branches merged into `main` — `sai`, `sai-person-c`, `johniton`, `harsh`
       and `origin/sai` were all ancestors of `harsh`; `main` fast-forwarded cleanly
       with nothing stranded

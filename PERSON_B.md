@@ -92,7 +92,7 @@ one failure for another. Similarity alone cannot separate *"topically related"* 
 3. **Answerability check** — hardest, most principled.
    Instead of *"is this passage similar to the query"*, ask *"does this passage contain an
    answer"*. A small cross-encoder over the top-1 result only. **Budget ≤20 ms** and
-   measure it: core RAG P50 is 14.3 ms today, so a 30 ms reranker would triple it.
+   measure it: core RAG P50 is 10.4 ms today, so a 30 ms reranker would quadruple it.
 
 Re-run after every change:
 ```bash
@@ -309,7 +309,7 @@ Results: **[bench_results/MULTILINGUAL.md](bench_results/MULTILINGUAL.md)**.
 1. **Answerability check** — now the leading candidate, and the highest-value
    engineering task left anywhere in the project. A small cross-encoder over the top-1
    result asking *"does this passage contain an answer"* rather than *"is it similar"*.
-   **Budget ≤20 ms**: core RAG P50 is 14.3 ms, so a 30 ms reranker triples it and
+   **Budget ≤20 ms**: core RAG P50 is 10.4 ms, so a 30 ms reranker quadruples it and
    breaks requirement #3. Measure before shipping.
 2. **A Tamil-stronger encoder** (LaBSE / IndicBERT-family). Attacks the upstream cause
    — hit@5 0.300 is what generates 140 misses in the first place — and would likely
