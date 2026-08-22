@@ -46,7 +46,10 @@ from vrag.llm.base import ExtractiveGenerator
 
 # Citation markers are appended by the generators as "[chunk_id]" and must be
 # stripped before scoring: they are metadata, not part of the answer text.
-_CITE = re.compile(r"\[[^\]]{1,80}\]")
+# Full-width brackets too: a live model emitted 【psg:1】 on Hindi prompts, which
+# an ASCII-only pattern scores as "no citation" - understating citation validity
+# for exactly the languages we most need to report honestly.
+_CITE = re.compile(r"[\[\u3010][^\]\u3011]{1,80}[\]\u3011]")
 # Indic punctuation must be stripped FIRST. The danda (U+0964) and double danda
 # (U+0965) sit inside the U+0900-U+0D7F block, so the "keep Indic letters" rule
 # below preserves them - leaving tokens like "है।" that can never match a gold

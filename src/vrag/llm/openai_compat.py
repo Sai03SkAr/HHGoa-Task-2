@@ -37,15 +37,24 @@ class OpenAICompatGenerator:
     default_model = ""
     env_key = ""
 
+    # Extra body fields merged into every request. Exists for reasoning models,
+    # which spend completion tokens on a hidden `reasoning` channel before emitting
+    # any `content` at all - see `reasoning_effort` in llm/groq.py.
+    extra_params: dict = {}
+
     def __init__(
         self,
         api_key: str | None = None,
         model: str | None = None,
         timeout_s: float = 8.0,
+        extra_params: dict | None = None,
     ):
         self.api_key = api_key or os.getenv(self.env_key, "")
         self.model = model or self.default_model
         self.timeout_s = timeout_s
+        self.extra_params = dict(
+            self.extra_params if extra_params is None else extra_params
+        )
 
     @property
     def available(self) -> bool:
@@ -67,7 +76,19 @@ class OpenAICompatGenerator:
             # and a benchmark that cannot be reproduced is not a benchmark.
             "temperature": 0.0,
             "stream": stream,
+            **self.extra_params,
         }
+
+    # urllib sends "User-Agent: Python-urllib/3.12" unless told otherwise, and Groq
+    # sits behind Cloudflare, which rejects that signature outright:
+    #
+    #   HTTP 403 — "error code: 1010"  (Cloudflare: banned by browser signature)
+    #
+    # Not an auth failure and not a Groq error — the request never reached the API.
+    # It is also invisible against a stubbed transport, which is why every test
+    # passed while the real path could never have worked even once. Any non-default
+    # UA is accepted; this one is honest about what is calling.
+    USER_AGENT = "vrag/1.0 (+https://github.com/Sai03SkAr/HHGoa-Task-2)"
 
     def _request(self, payload: dict) -> urllib.request.Request:
         if not self.available:
@@ -78,6 +99,7 @@ class OpenAICompatGenerator:
             headers={
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json",
+                "User-Agent": self.USER_AGENT,
             },
         )
 

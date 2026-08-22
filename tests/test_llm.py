@@ -170,3 +170,62 @@ class TestExtractiveFallback:
         generators copy context verbatim. See PERSON_C.md C5."""
         gen = MockGenerator().generate("q", chunks("Paris is the capital of France."))
         assert "Paris is the capital of France" in gen.text
+
+
+class TestLiveApiContractRegressions:
+    """Three bugs that only a real API key could expose.
+
+    Every one of these passed against a stubbed transport, which is the point:
+    the tests asserted the shape we believed the wire had, so they could not
+    disagree with the belief. See docs/DECISIONS.md D-013.
+    """
+
+    def test_request_sends_a_user_agent(self):
+        """urllib defaults to "Python-urllib/3.12"; Groq sits behind Cloudflare,
+        which rejects that signature with HTTP 403 "error code: 1010" before the
+        request ever reaches the API. The provider chain could never have worked."""
+        g = GroqGenerator(api_key="k")
+        req = g._request(g._payload("q", [], 10, stream=False))
+        ua = req.get_header("User-agent")
+        assert ua, "no User-Agent set - Cloudflare will 403 this"
+        assert "python-urllib" not in ua.lower()
+
+    def test_reasoning_effort_is_sent(self):
+        """gpt-oss models bill a hidden `reasoning` channel against max_tokens.
+        At default effort it ate 89-133 of 160 tokens; Devanagari and Tamil
+        tokenize less efficiently, so Hindi and Tamil returned EMPTY content
+        while English still answered - and an empty generation is treated by the
+        orchestrator as the model declining. Every Hindi and Tamil question would
+        have been silently refused."""
+        g = GroqGenerator(api_key="k")
+        assert g._payload("q", [], 160, stream=False).get("reasoning_effort") == "low"
+
+    def test_default_model_is_one_that_exists(self):
+        """The previous default, llama-3.3-70b-versatile, 404s on Groq today:
+        "does not exist or you do not have access to it". A pinned model id is a
+        dependency with no lockfile."""
+        from vrag.llm.groq import DEFAULT_MODEL
+
+        assert not DEFAULT_MODEL.startswith("llama-3")
+        assert GroqGenerator(api_key="k").model == DEFAULT_MODEL
+
+    def test_extra_params_do_not_leak_between_instances(self):
+        a = GroqGenerator(api_key="k")
+        a.extra_params["injected"] = True
+        assert "injected" not in GroqGenerator(api_key="k").extra_params
+
+
+class TestFullWidthCitations:
+    """A live model answering in Hindi cited as 【psg:1】, not [psg:1]."""
+
+    def test_grounding_strips_full_width_brackets(self):
+        from vrag.guardrails.grounding import strip_citations
+
+        assert "psg" not in strip_citations("निगम एक कंपनी है।【psg:1】")
+        assert "psg" not in strip_citations("A corporation is a company. [psg:1]")
+
+    def test_answer_eval_counts_full_width_citations(self):
+        from vrag.bench.answer_eval import _CITE
+
+        assert _CITE.findall("निगम एक कंपनी है।【psg:1】") == ["【psg:1】"]
+        assert _CITE.findall("A corp. [psg:1]") == ["[psg:1]"]

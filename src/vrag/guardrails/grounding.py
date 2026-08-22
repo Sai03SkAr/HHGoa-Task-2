@@ -22,7 +22,15 @@ _NUMBER = re.compile(r"\b\d[\d,\.]*\b")
 # Leaving them in made every digit-bearing chunk_id look like an unsupported
 # number and caused the grounding check to retract essentially every cited
 # answer. Strip them before any grounding analysis.
-_CITATION = re.compile(r"\[[^\]]{0,120}\]")
+#
+# FULL-WIDTH BRACKETS ARE INCLUDED DELIBERATELY. A real model, asked in Hindi,
+# returned its citation as U+3010/U+3011 - 【psg:1】 rather than [psg:1]. An
+# ASCII-only pattern left that marker in the text, so "psg" counted as an
+# unsupported content word against the grounding threshold, and the citation was
+# invisible to the validity check in bench/answer_eval. Observed on Hindi output
+# and not on English, which is the kind of asymmetry that reads as "the guardrail
+# is worse in Hindi" rather than as a bracket-matching bug.
+_CITATION = re.compile(r"[\[\u3010][^\]\u3011]{0,120}[\]\u3011]")
 
 
 def strip_citations(text: str) -> str:
