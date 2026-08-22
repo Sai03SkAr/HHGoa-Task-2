@@ -83,6 +83,18 @@ class RetrievalResult(BaseModel):
     query: str
     strategy: str = ""
     timings_ms: dict[str, float] = Field(default_factory=dict)
+    # Best cosine against the corpus's ANCHOR language (English) only.
+    #
+    # `top_dense_score` is measured against whichever language matched best, which
+    # for a Tamil query is an aligned Tamil passage - a same-language comparison
+    # that scores high on surface similarity whether or not the passage answers
+    # the question. Measured, that signal is worthless in Tamil (AUC 0.489) while
+    # the English-side score carries real information (0.669). See
+    # bench_results/MULTILINGUAL.md §4 and §4b.
+    #
+    # None when no anchor index was built, in which case the gate falls back to
+    # `top_dense_score` and behaves exactly as before.
+    anchor_dense_score: float | None = None
 
     @property
     def top_score(self) -> float:

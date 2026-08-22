@@ -107,6 +107,50 @@ _SCRIPT_RES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 SCRIPT_OFFSETS: dict[str, float] = {"latin": 0.0}
 
 
+# ---------------------------------------------------------------------------
+# Anchor-language scoring (the Tamil fix)
+# ---------------------------------------------------------------------------
+#
+# MULTILINGUAL.md §4 established that `top_dense_score` carries no abstention
+# signal in Tamil (AUC 0.489, below chance) and diagnosed the mechanism: a Tamil
+# query matches an *aligned Tamil* passage, so it is a same-language comparison
+# that scores high on surface similarity regardless of relevance. §4 concluded
+# the fix could not come from calibration, because no threshold separates two
+# populations that coincide.
+#
+# It comes from scoring a different comparison. The corpus is English-anchored;
+# the Indic renderings exist so that retrieval can FIND things. Judging
+# confidence in the anchor language restores the cross-lingual gap that leaves
+# room for relevance to show up. Measured per language, AUC:
+#
+#             top_dense_score   anchor (English) score
+#   English        0.516                 0.574
+#   Hindi          0.684                 0.715
+#   Tamil          0.466                 0.669      <- chance -> usable
+#
+# Note the control in the same run: scoring Tamil against Tamil-only chunks gives
+# 0.461, i.e. chance. It is specifically the *anchor-language* comparison that
+# carries the signal, which is exactly what the §4 diagnosis predicted.
+#
+# Thresholds are per-script because the anchored score has a genuinely different
+# scale per query language - that IS the cross-lingual gap being exploited, not
+# noise to normalize away. Expressed as offsets so a sweep of ANCHOR_BASE still
+# moves every language together (the same reasoning as CROSS_LINGUAL_OFFSET).
+ANCHOR_BASE = 0.55
+ANCHOR_OFFSETS: dict[str, float] = {"latin": 0.0, "deva": -0.10, "taml": -0.15}
+ANCHOR_DEFAULT_OFFSET = -0.15
+
+# OFF by default pending a full-corpus calibration - see the note in
+# check_retrieval_confidence. Flipping this changes what the system refuses.
+USE_ANCHOR_SCORE = False
+
+
+def anchor_threshold_for(text: str, base: float | None = None) -> float:
+    base = ANCHOR_BASE if base is None else base
+    script = detect_script(text)
+    return base + ANCHOR_OFFSETS.get(script, ANCHOR_DEFAULT_OFFSET)
+
+
 def detect_script(text: str) -> str:
     """Name the script of a query: 'deva', 'taml', ... or 'latin'.
 
@@ -138,6 +182,7 @@ def check_retrieval_confidence(
     result: RetrievalResult,
     min_dense_score: float | None = None,
     min_margin: float | None = None,
+    use_anchor: bool | None = None,
 ) -> GuardrailVerdict:
     """Thresholds resolve at CALL time, not definition time.
 
@@ -146,6 +191,10 @@ def check_retrieval_confidence(
     reassignment of the module global silently had no effect and every threshold
     produced identical scores. Reading the global here makes tuning actually work.
     """
+    # Captured BEFORE defaulting: the anchor branch below must be able to tell a
+    # caller-supplied threshold from the resolved default, and after this block
+    # `min_dense_score` is never None again.
+    caller_pinned_threshold = min_dense_score is not None
     if min_dense_score is None:
         # Script-aware by default so Hindi queries are not held to a stricter
         # standard than English ones. An explicit argument always wins.
@@ -162,6 +211,23 @@ def check_retrieval_confidence(
     # than abstaining on everything.
     if not any(c.dense_score is not None for c in result.chunks):
         return GuardrailVerdict.ok("lexical-only mode; dense confidence unavailable")
+
+    # Anchor-language scoring, when enabled AND available. Falls through to the
+    # native score if no anchor index was built, so a single-language corpus or an
+    # older retriever behaves exactly as before rather than failing closed.
+    if use_anchor is None:
+        use_anchor = USE_ANCHOR_SCORE
+    if use_anchor and result.anchor_dense_score is not None and not caller_pinned_threshold:
+        anchor = result.anchor_dense_score
+        anchor_min = anchor_threshold_for(result.query)
+        if anchor < anchor_min:
+            return GuardrailVerdict.block(
+                RefusalReason.LOW_RETRIEVAL_CONFIDENCE,
+                f"Anchor-language similarity {anchor:.3f} below threshold "
+                f"{anchor_min:.2f} ({detect_script(result.query)} script).",
+                score=anchor,
+            )
+        return GuardrailVerdict.ok(f"anchor={anchor:.3f} top={top:.3f}")
 
     if top < min_dense_score:
         return GuardrailVerdict.block(

@@ -12,7 +12,9 @@ often the grounding guardrail fires.
 
 A caveat that matters more than any number below
 ------------------------------------------------
-With no LLM key, every answer comes from the extractive path or MockGenerator,
+With no LLM key every answer comes from the extractive path (bug #13: the fast
+path now routes on cosine, so the sub-threshold band falls through to the same
+extractive tier rather than to a mock),
 and **both copy context verbatim**. So:
 
   * token-F1 measures how well sentence *selection* matches the gold answer -
@@ -40,7 +42,7 @@ from vrag.data.ingest import load_corpus
 from vrag.embed.encoder import get_encoder
 from vrag.harness.orchestrator import PipelineConfig, RAGHarness
 from vrag.index.hybrid import HybridRetriever
-from vrag.llm.groq import MockGenerator
+from vrag.llm.base import ExtractiveGenerator
 
 # Citation markers are appended by the generators as "[chunk_id]" and must be
 # stripped before scoring: they are metadata, not part of the answer text.
@@ -188,7 +190,7 @@ def main() -> None:
     retriever = HybridRetriever.build(chunks, encoder)
 
     generators = []
-    provider = "extractive+mock"
+    provider = "extractive"
     if a.real_llm:
         from vrag.llm.groq import GroqGenerator
 
@@ -197,7 +199,12 @@ def main() -> None:
             raise SystemExit("--real-llm requires GROQ_API_KEY")
         generators.append(g)
         provider = f"{g.name}:{g.model}"
-    generators.append(MockGenerator())
+    # Extractive, not Mock: Mock returns the top chunk's FIRST sentence, which is
+    # not the path this benchmark exists to measure. Since bug #13 the fast path
+    # routes on cosine, so the sub-threshold band falls through to whatever sits
+    # here - and scoring that band against Mock would understate the extractive
+    # path it is meant to be reporting.
+    generators.append(ExtractiveGenerator())
 
     harness = RAGHarness(
         retriever, encoder, generators=generators,

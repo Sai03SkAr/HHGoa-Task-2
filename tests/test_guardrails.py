@@ -548,3 +548,93 @@ class TestIndicGibberish:
 
         assert gibberish_score("asdkjh alskdjh qwlkejr") >= 0.5
         assert gibberish_score("what is a corporation") < 0.5
+
+
+class TestAnchorLanguageGate:
+    """The Tamil fix from MULTILINGUAL.md §4b.
+
+    A Tamil query matches an aligned Tamil passage, so `top_dense_score` is a
+    same-language comparison scoring high on surface similarity whether or not the
+    passage answers the question - measured at AUC 0.489, below chance. Judging
+    confidence against the English-anchored side restores the cross-lingual gap
+    that leaves room for relevance (AUC 0.669).
+    """
+
+    TAMIL_Q = "தமிழ் கேள்வி என்ன"
+
+    def _res(self, native: float, anchor: float | None):
+        return RetrievalResult(
+            query=self.TAMIL_Q,
+            anchor_dense_score=anchor,
+            chunks=[
+                RetrievedChunk(
+                    chunk=Chunk(chunk_id="c0", text="ta passage", lang="ta"),
+                    score=0.032, dense_score=native,
+                )
+            ],
+        )
+
+    def test_high_native_low_anchor_is_refused(self):
+        """The exact failure mode: confident-looking Tamil score, no real match."""
+        v = check_retrieval_confidence(self._res(native=0.85, anchor=0.20), use_anchor=True)
+        assert not v.allowed
+        assert v.reason == RefusalReason.LOW_RETRIEVAL_CONFIDENCE
+        assert "anchor" in v.detail.lower()
+
+    def test_high_native_low_anchor_is_answered_without_the_fix(self):
+        """Pins the bug this replaces: 0.85 clears every native threshold, so the
+        same query is answered confidently when scored the old way."""
+        v = check_retrieval_confidence(self._res(native=0.85, anchor=0.20), use_anchor=False)
+        assert v.allowed
+
+    def test_good_anchor_is_allowed(self):
+        v = check_retrieval_confidence(self._res(native=0.85, anchor=0.60), use_anchor=True)
+        assert v.allowed
+
+    def test_falls_back_to_native_when_no_anchor_index(self):
+        """A single-language corpus builds no anchor index; the gate must behave
+        exactly as before rather than failing closed on a None."""
+        v = check_retrieval_confidence(self._res(native=0.85, anchor=None), use_anchor=True)
+        assert v.allowed
+        v2 = check_retrieval_confidence(self._res(native=0.10, anchor=None), use_anchor=True)
+        assert not v2.allowed
+
+    def test_tamil_threshold_is_looser_than_latin(self):
+        """The anchored score is genuinely lower for scripts further from English;
+        that gap is the signal, not noise to be normalized away."""
+        from vrag.guardrails.retrieval_gate import anchor_threshold_for
+
+        assert anchor_threshold_for("what is a corporation") > anchor_threshold_for("हिंदी प्रश्न")
+        assert anchor_threshold_for("हिंदी प्रश्न") > anchor_threshold_for(self.TAMIL_Q)
+
+    def test_explicit_min_dense_score_still_wins(self):
+        """Callers pinning a threshold (tests, sweeps) must not be silently
+        rerouted onto a different signal with a different scale."""
+        v = check_retrieval_confidence(
+            self._res(native=0.85, anchor=0.20), min_dense_score=0.05, use_anchor=True
+        )
+        assert v.allowed
+
+
+class TestAnchorIndexConstruction:
+    def test_multilingual_corpus_builds_an_anchor_index(self):
+        from vrag.embed.encoder import HashingEncoder
+        from vrag.index.hybrid import HybridRetriever
+
+        chunks = [
+            Chunk(chunk_id="en1", text="a corporation is a legal entity", lang="en"),
+            Chunk(chunk_id="ta1", text="tamil rendering here", lang="ta"),
+        ]
+        r = HybridRetriever.build(chunks, HashingEncoder(64))
+        assert r.anchor is not None and len(r.anchor) == 1
+        assert r.retrieve("a corporation").anchor_dense_score is not None
+
+    def test_single_language_corpus_skips_the_anchor_index(self):
+        """It would be a byte-for-byte duplicate of the main index."""
+        from vrag.embed.encoder import HashingEncoder
+        from vrag.index.hybrid import HybridRetriever
+
+        chunks = [Chunk(chunk_id=f"en{i}", text=f"passage {i}", lang="en") for i in range(3)]
+        r = HybridRetriever.build(chunks, HashingEncoder(64))
+        assert r.anchor is None
+        assert r.retrieve("passage 1").anchor_dense_score is None

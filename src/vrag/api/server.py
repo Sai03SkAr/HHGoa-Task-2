@@ -35,7 +35,8 @@ from vrag.harness.orchestrator import PipelineConfig, RAGHarness
 from vrag.harness.traces import DEFAULT_TRACE_PATH, JSONLTraceSink, load_traces
 from vrag.index.hybrid import HybridRetriever
 from vrag.llm.cerebras import CerebrasGenerator
-from vrag.llm.groq import GroqGenerator, MockGenerator
+from vrag.llm.base import ExtractiveGenerator
+from vrag.llm.groq import GroqGenerator
 from vrag.stt import get_stt
 
 @asynccontextmanager
@@ -87,7 +88,16 @@ def build_state(max_docs: int | None = None) -> None:
     # are added only when keyed; the terminal extractive tier is added by the
     # harness itself, so the demo answers with no keys at all.
     generators = [g for g in (GroqGenerator(), CerebrasGenerator()) if g.available]
-    generators.append(MockGenerator())  # keyless fallback so the demo always answers
+    # Keyless tier is the real extractive generator, not MockGenerator.
+    #
+    # Mock returns the FIRST sentence of the top chunk; extractive returns the
+    # sentence with the best query-term overlap. Mock was fine while the fast path
+    # claimed essentially every request, but once that path started routing on
+    # cosine (bug #13) the sub-threshold band began falling through to whatever sat
+    # here - and that band is exactly where the top chunk's first sentence is least
+    # likely to be the relevant one. It also makes /health report "extractive",
+    # which is what SUBMISSION.md already tells us to say answers this demo.
+    generators.append(ExtractiveGenerator())
 
     trace_path = os.getenv("TRACE_PATH", DEFAULT_TRACE_PATH)
     STATE["trace_path"] = trace_path

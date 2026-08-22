@@ -51,6 +51,8 @@ class HybridRetriever:
         dense_weight: float = 1.0,
         lexical_weight: float = 1.0,
         dedupe_align_groups: bool = True,
+        anchor: DenseIndex | None = None,
+        anchor_lang: str = "en",
     ):
         self.by_id: dict[str, Chunk] = {c.chunk_id: c for c in chunks}
         self.dense = dense
@@ -60,6 +62,10 @@ class HybridRetriever:
         self.dense_weight = dense_weight
         self.lexical_weight = lexical_weight
         self.dedupe_align_groups = dedupe_align_groups
+        # Anchor-language-only view of the same corpus, used for the abstention
+        # decision rather than for ranking. See RetrievalResult.anchor_dense_score.
+        self.anchor = anchor
+        self.anchor_lang = anchor_lang
         self.strategy = chunks[0].strategy if chunks else ""
 
     @classmethod
@@ -69,19 +75,36 @@ class HybridRetriever:
         encoder,
         use_dense: bool = True,
         use_lexical: bool = True,
+        anchor_lang: str = "en",
+        build_anchor: bool = True,
         **kw,
     ) -> "HybridRetriever":
         ids = [c.chunk_id for c in chunks]
         texts = [c.text for c in chunks]
         dense = None
         lexical = None
+        anchor = None
         if use_dense and chunks:
             # Bulk path: multiprocessing throughput, not per-call latency.
             vecs = encoder.encode_bulk(texts) if hasattr(encoder, "encode_bulk") else encoder.encode(texts)
             dense = DenseIndex(dim=vecs.shape[1]).build(ids, vecs)
+            if build_anchor:
+                # Reuses the vectors already computed above - the anchor index
+                # costs no extra encoding, only a second HNSW graph over the
+                # anchor-language subset (~1/3 of chunks when indexing en+hi+ta,
+                # a few MB against the encoder's 795 MB). Skipped entirely when
+                # the corpus is single-language, where it would duplicate `dense`.
+                keep = [i for i, c in enumerate(chunks) if c.lang == anchor_lang]
+                if keep and len(keep) < len(chunks):
+                    anchor = DenseIndex(dim=vecs.shape[1]).build(
+                        [ids[i] for i in keep], vecs[keep]
+                    )
         if use_lexical and chunks:
             lexical = BM25Index().build(ids, texts)
-        return cls(chunks, dense=dense, lexical=lexical, encoder=encoder, **kw)
+        return cls(
+            chunks, dense=dense, lexical=lexical, encoder=encoder,
+            anchor=anchor, anchor_lang=anchor_lang, **kw
+        )
 
     def _dedupe(self, ranked: list[tuple[str, float]]) -> list[tuple[str, float]]:
         """Collapse cross-lingual twins so one passage can't hold two top-k slots."""
@@ -131,6 +154,16 @@ class HybridRetriever:
             rankings.append(lr)
             weights.append(self.lexical_weight)
 
+        # Anchor-language similarity, for the abstention decision only - it never
+        # touches ranking. One extra k=1 HNSW probe against a third of the corpus,
+        # measured at well under a millisecond.
+        anchor_score: float | None = None
+        if self.anchor is not None and qvec is not None:
+            t0 = time.perf_counter()
+            hit = self.anchor.search(qvec, k=1)
+            anchor_score = hit[0][1] if hit else 0.0
+            timings["anchor_search"] = (time.perf_counter() - t0) * 1000
+
         t0 = time.perf_counter()
         fused = rrf_fuse(rankings, k=self.rrf_k, weights=weights) if rankings else []
         fused = self._dedupe(fused)[:k]
@@ -149,4 +182,7 @@ class HybridRetriever:
             for cid, score in fused
             if cid in self.by_id
         ]
-        return RetrievalResult(chunks=out, query=query, strategy=self.strategy, timings_ms=timings)
+        return RetrievalResult(
+            chunks=out, query=query, strategy=self.strategy, timings_ms=timings,
+            anchor_dense_score=anchor_score,
+        )

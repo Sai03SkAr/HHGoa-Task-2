@@ -23,7 +23,8 @@ from vrag.data.ingest import load_corpus
 from vrag.embed.encoder import get_encoder
 from vrag.harness.orchestrator import PipelineConfig, RAGHarness
 from vrag.index.hybrid import HybridRetriever
-from vrag.llm.groq import GroqGenerator, MockGenerator
+from vrag.llm.base import ExtractiveGenerator
+from vrag.llm.groq import GroqGenerator
 
 STAGES = [
     "input_gate", "embed", "cache_lookup", "retrieve",
@@ -47,7 +48,8 @@ def build_harness(docs, encoder, strategy_name="crosslingual_passage", use_real_
         if g.available:
             gens.append(g)
     if not gens:
-        gens = [MockGenerator()]
+        # Extractive, not Mock - the keyless tier the service actually ships.
+        gens = [ExtractiveGenerator()]
     return RAGHarness(retriever, encoder, generators=gens, config=PipelineConfig())
 
 
