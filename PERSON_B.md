@@ -270,8 +270,9 @@ Results: **[bench_results/MULTILINGUAL.md](bench_results/MULTILINGUAL.md)**.
   in this project and stronger evidence for the shipped strategy than the Hindi
   result that originally justified it. But Tamil still trails badly (en 0.831 ·
   hi 0.625 · ta 0.299); the embedding model's Dravidian alignment is the bottleneck.
-- **Answer quality per language** (extractive path): token-F1 en 0.246 · hi 0.154 ·
-  ta 0.046. Tracks retrieval almost exactly, which is the expected shape.
+- **Answer quality per language** (extractive path): token-F1 en 0.241 · hi 0.175 ·
+  ta 0.083 (re-measured Aug 22 after the keyless tier moved from Mock to the real
+  extractive generator). Tracks retrieval almost exactly, which is the expected shape.
 
 ### ⏳ Genuinely still open
 
@@ -279,7 +280,7 @@ Results: **[bench_results/MULTILINGUAL.md](bench_results/MULTILINGUAL.md)**.
   score across all 200 Tamil queries (hits *and* misses) is **0.5586**, so both 0.51
   (with offset) and 0.55 (without) sit below the entire distribution and refuse
   nothing. The offset is neither too generous nor calibrated; it is inert. Raising it
-  to 0.60 would fire, but at AUC 0.489 it fires on hits and misses alike — do not do
+  to 0.60 would fire, but at AUC 0.491 it fires on hits and misses alike — do not do
   this.
 
 - ✅ **Tamil's 0.0% false-abstention is an artifact — confirmed, and it is the most
@@ -288,9 +289,9 @@ Results: **[bench_results/MULTILINGUAL.md](bench_results/MULTILINGUAL.md)**.
 
   | lang | AUC (score) | AUC (margin) | abstains on a miss |
   |---|---|---|---|
-  | en | 0.616 | 0.584 | 18.9% |
+  | en | 0.601 | 0.571 | 16.7% |
   | hi | 0.679 | 0.496 | 5.6% |
-  | **ta** | **0.489** | 0.519 | **0.0%** |
+  | **ta** | **0.491** | 0.516 | **0.7%** |
 
   Tamil is below chance, and its lowest *miss* (0.5638) outranks its lowest *hit*
   (0.5586). **140 of 200 Tamil queries retrieved nothing relevant and all 140 were

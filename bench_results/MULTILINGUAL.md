@@ -101,7 +101,7 @@ Every adversarial category — injection, unsafe, out-of-corpus, nonsense, empty
 > the plausible reading is that Tamil users receive **confident wrong answers rather
 > than refusals** — the opposite of what requirement #6 asks for.
 >
-> **§4 tested this directly and confirmed it.** Tamil AUC is **0.489** — below
+> **§4 tested this directly and confirmed it.** Tamil AUC is **0.491** — below
 > chance. The gate cannot fire on a Tamil query at all, and 70% of Tamil questions
 > are answered confidently from an irrelevant passage. **Do not quote Tamil's
 > 1.000 F1 from this table without §4.**
@@ -184,9 +184,9 @@ imperative-only. Input-gate false-positive rate over all 3,863 real queries:
 
 | lang | scored | token F1 | exact match | citation validity | abstain | p50 ms |
 |---|---|---|---|---|---|---|
-| en | 189 | **0.246** | 0.026 | 0.990 | 5.5% | 12.4 |
-| hi | 193 | **0.154** | 0.000 | 0.980 | 3.5% | 14.1 |
-| ta | 200 | **0.046** | 0.000 | 0.995 | 0.0% | 12.5 |
+| en | 188 | **0.241** | 0.016 | 0.989 | 6.0% | 10.5 |
+| hi | 193 | **0.175** | 0.000 | 0.980 | 3.5% | 12.3 |
+| ta | 200 | **0.083** | 0.000 | 0.980 | 0.0% | 11.5 |
 
 Answer quality tracks retrieval quality almost exactly — which is the expected shape
 for a RAG system and a useful sanity check on both measurements.
@@ -272,7 +272,7 @@ retrieval benchmark alone would never have shown the second one.
 
 ### English and Hindi are weak too — read the 100% claims accordingly
 
-Hindi AUC 0.679 and English 0.616 are "weak" and "very weak", not good. The gate does
+Hindi AUC 0.679 and English 0.601 are "weak" and "very weak", not good. The gate does
 carry real signal in both — English abstains on 18.9% of misses versus 2.5% of hits, a
 7.7× ratio, and Hindi 5.6% versus 1.6%, 3.6× — so it is directionally correct and worth
 having. But it is a coarse filter, not a reliable answerability check.
@@ -320,13 +320,13 @@ which is exactly Tamil's failure shape. So `gate_eval` scores it the same way:
 
 | lang | AUC (top-1 score) | AUC (margin) | margin verdict |
 |---|---|---|---|
-| en | 0.616 | 0.584 | **worse** than the score |
+| en | 0.601 | 0.571 | **worse** than the score |
 | hi | 0.679 | **0.496** | **worse — at chance** |
-| ta | 0.489 | 0.519 | still chance; not a fix |
+| ta | 0.491 | 0.516 | still chance; not a fix |
 
 **Ruled out.** The margin carries *less* information than absolute similarity in English
 and Hindi — enabling it would actively degrade Hindi, whose gate currently works best of
-the three — and for Tamil it moves 0.489 to 0.519, which is chance either way. A
+the three — and for Tamil it moves 0.491 to 0.516, which is chance either way. A
 one-line config change was the hoped-for outcome; it is not available.
 
 That is worth stating plainly because it narrows the problem: the failure is not that

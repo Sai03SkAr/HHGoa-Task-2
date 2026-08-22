@@ -286,7 +286,7 @@ MAX_DOCS=4000 PYTHONPATH=src .venv/bin/python -m uvicorn vrag.api.server:app --p
 
 ---
 
-## 8. Current state (Aug 21, branch `sai` — A + B + C all merged)
+## 8. Current state (Aug 22, branch `main` — every branch merged in)
 
 **434 tests passing, zero failing.** Everything runs offline in ~1s.
 
@@ -313,14 +313,14 @@ AUC (0.5 = noise):
 
 | lang | AUC | abstains on a miss |
 |---|---|---|
-| en | 0.616 | 18.9% |
+| en | 0.601 | 16.7% |
 | hi | 0.679 | 5.6% |
-| **ta** | **0.489** | **0.0%** |
+| **ta** | **0.491** | **0.7%** |
 
-**Tamil is below chance.** Its lowest-scoring miss (0.5638) outranks its lowest-scoring
-hit (0.5586), so with a 0.51 threshold no Tamil query can be refused, and no threshold
-value fixes it. 140 of 200 Tamil queries retrieved nothing relevant and all 140 were
-answered confidently.
+**Tamil is below chance.** Its hit and miss score distributions coincide (hits
+0.559–0.989, misses 0.468–0.997), so at the 0.51 threshold exactly one of 139 misses is
+refused and it is an outlier, not a signal. 139 of 200 Tamil queries retrieved nothing
+relevant and 138 were answered confidently.
 
 The cause is the cross-lingual indexing that gave Tamil a **7.5× retrieval gain**: it
 makes every Tamil comparison same-language, so similarity stays high whether or not the
@@ -328,10 +328,27 @@ passage is relevant. **One change, both effects.** The retrieval benchmark alone
 never have shown the second one — which is the general lesson worth carrying out of this
 project.
 
-Fixing it needs a different *signal*, not a different threshold: an answerability
-cross-encoder over top-1 (≤20 ms budget), a Tamil-stronger encoder, or per-script margin
-thresholds (`MIN_DENSE_MARGIN` is 0.0 and untested). Full analysis:
-[bench_results/MULTILINGUAL.md §4](bench_results/MULTILINGUAL.md).
+Fixing it needs a different *signal*, not a different threshold. **Two candidates have
+now been tried and both failed**, which is itself progress:
+
+| candidate | Tamil AUC | outcome |
+|---|---|---|
+| `MIN_DENSE_MARGIN` (top1 − top2) | 0.516 | ruled out — *worse* than the score in en and hi |
+| anchor-language scoring (Aug 22) | 0.491 → **0.555** | real gain, still ~chance — **rejected** |
+
+The anchor attempt scored the gate against the *English* side of the aligned corpus so
+the comparison stops being same-language. It moves in the direction the diagnosis
+predicts and is nowhere near enough: at a 0.45 threshold it refuses 43.3% of answerable
+Tamil questions to catch 42.9% of unanswerable ones — the diagonal.
+
+**Read §4b before trying anything here.** That experiment measured 0.669 at 1,500 docs /
+78 queries and did not replicate at full scale. If you test a new signal, test it at
+4,000 docs / 200 queries or you will fool yourself the same way.
+
+Remaining options: an answerability cross-encoder over top-1 (≤20 ms against a 10.4 ms
+P50), or a Tamil-stronger encoder attacking the upstream cause — hit@5 of 0.305 is what
+generates 139 misses to begin with. Full analysis:
+[bench_results/MULTILINGUAL.md §4 and §4b](bench_results/MULTILINGUAL.md).
 
 ### Gotcha that cost real time (added Aug 21)
 

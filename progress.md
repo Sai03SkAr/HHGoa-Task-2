@@ -204,9 +204,9 @@ separates retrieval hits from misses, per language, as AUC (0.5 = noise):
 
 | lang | AUC | abstains on miss | reading |
 |---|---|---|---|
-| en | 0.616 | 18.9% | very weak, but real signal |
+| en | 0.601 | 16.7% | very weak, but real signal |
 | hi | 0.679 | 5.6% | weak, but real signal |
-| **ta** | **0.489** | **0.0%** | **below chance — no signal at all** |
+| **ta** | **0.491** | **0.7%** | **below chance — no signal at all** |
 
 The lowest-scoring Tamil *miss* (0.5638) is **higher** than the lowest-scoring Tamil
 *hit* (0.5586), so with a 0.51 threshold no Tamil query can ever be refused, and no

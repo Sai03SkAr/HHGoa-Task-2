@@ -6,6 +6,49 @@ recorded here rather than quietly edited away.**
 
 ---
 
+## D-012 · Anchor-language abstention scoring: built, measured, **rejected**
+**Date:** Aug 22 · **Status:** implemented, default OFF, on evidence
+
+`MULTILINGUAL.md` §4 proved the Tamil abstention gate reads a signal that carries no
+relevance information (AUC 0.491) and diagnosed why: a Tamil query is compared against
+an *aligned Tamil* passage, so it is a same-language comparison scoring high on surface
+similarity regardless of relevance.
+
+That diagnosis implies its own fix. The corpus is English-anchored; the Indic renderings
+exist so retrieval can **find** things, and nothing forces the *confidence* judgment to
+use them. So: a second HNSW index over English chunks only, scored per query.
+
+**Measured at 4,000 docs / 200 queries — Tamil AUC 0.491 → 0.555.** Real, reproducible,
+and rejected. On this repo's own scale 0.555 is one step above "arbitrary", and the
+sweep shows what it means: at a 0.45 threshold it refuses **43.3%** of answerable Tamil
+questions to catch **42.9%** of unanswerable ones. That is the diagonal — the
+performance of refusing at random. Best variant tried (`z_en`) reached 0.595.
+
+**The reason this entry exists is the methodology, not the feature.** The same
+experiment at 1,500 docs / 78 queries measured **0.669** — comfortably shippable-looking.
+It did not replicate. A 78-query sample carries a standard error near ±0.07 on an AUC in
+this range, i.e. the size of the whole claimed effect. Shipping on it would have given
+Tamil a random refusal policy **and made the guardrail table look better**, which is the
+same class of self-deception §4 was written to catch.
+
+Two controls were run before accepting the negative:
+- an exhaustive dense product gives the identical 0.553, so it is not HNSW approximation;
+- scoring Tamil against Tamil-only chunks gives 0.488, chance — the mechanism in §4 is
+  confirmed, it just does not yield enough signal to act on.
+
+**Kept anyway**, at `USE_ANCHOR_SCORE = False`: it costs one k=1 probe over a third of
+the corpus with no extra encoding, `gate_eval` now reports the column permanently, and
+it is the scaffolding an answerability cross-encoder plugs into. Keeping a measured
+negative is cheaper than having the next person rediscover it.
+
+**One behaviour change did survive.** The extractive fast path is disabled for Tamil.
+Tamil cosines are the highest of any language while its gate sits at chance, so a
+cosine-thresholded fast path fires on 73% of Tamil queries of which 70% retrieved
+nothing relevant — discarding the only component left that can read the passage and
+answer `INSUFFICIENT_CONTEXT`. English and Hindi keep it; their signals work.
+
+---
+
 ## D-011 · The harness could still raise; now it cannot
 **Date:** Aug 22 · **Status:** fixed
 
