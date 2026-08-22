@@ -199,7 +199,13 @@ async def voice(file: UploadFile = File(...), language: str = Form("en-IN")):
         return JSONResponse({"error": "index not ready"}, status_code=503)
     audio = await file.read()
     t0 = time.perf_counter()
-    r = STATE["harness"].answer_audio(audio, STATE["stt"], language=language)
+    # Forward what the browser actually recorded. MediaRecorder emits WebM/Opus on
+    # Chrome and Firefox and MP4/AAC on Safari - never WAV - and this used to fall
+    # through to the "audio/wav" default, mislabelling every microphone upload.
+    r = STATE["harness"].answer_audio(
+        audio, STATE["stt"], language=language,
+        mime=file.content_type or "application/octet-stream",
+    )
     return {
         **r.model_dump(mode="json"),
         "core_rag_ms": round(r.core_rag_ms, 2),

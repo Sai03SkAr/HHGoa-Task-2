@@ -399,17 +399,27 @@ class RAGHarness:
                                 **({"tool_calls": tool_trace} if tool_trace else {})})
         return resp
 
-    def answer_audio(self, audio: bytes, stt, language: str = "en-IN") -> AnswerResponse:
+    def answer_audio(
+        self, audio: bytes, stt, language: str = "en-IN", mime: str = "audio/wav"
+    ) -> AnswerResponse:
         """Full voice path: STT then the text pipeline.
 
         STT is timed separately because it sits outside the core-RAG clock the
         200ms target applies to (docs/LATENCY.md).
+
+        `mime` is forwarded because browsers do not record WAV. `MediaRecorder`
+        produces WebM/Opus (or MP4 on Safari), and this method used to drop the
+        parameter entirely, so every browser upload was declared `audio/wav` to
+        the provider. The STT protocol always accepted a mime; nothing passed one.
+        The live STT verification used WAV files from the benchmark, so the path
+        that was actually mislabelled - the microphone button - was the one path
+        never exercised against a real key.
         """
         timings: dict[str, float] = {}
         t0 = time.perf_counter()
         try:
             transcript = call_with_retry(
-                lambda: stt.transcribe(audio, language=language),
+                lambda: stt.transcribe(audio, language=language, mime=mime),
                 policy=RetryPolicy(max_attempts=2, base_delay_ms=50.0),
             )
         except Exception as e:

@@ -16,7 +16,7 @@ import urllib.error
 import pytest
 
 from vrag.stt import get_stt
-from vrag.stt.elevenlabs import ElevenLabsSTT
+from vrag.stt.elevenlabs import ElevenLabsSTT, _filename_for
 from vrag.stt.sarvam import SarvamSTT
 
 
@@ -214,3 +214,63 @@ class TestGetSTT:
         monkeypatch.delenv("SARVAM_API_KEY", raising=False)
         monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
         assert get_stt().name == "elevenlabs"
+
+
+class TestUploadContainerType:
+    """The browser records WebM/Opus, never WAV.
+
+    `answer_audio` dropped the `mime` argument entirely and both providers
+    hardcoded a filename of "audio.wav", so every microphone upload was declared
+    to be a WAV whose bytes were not a WAV. The live STT verification used WAV
+    files from the benchmark, so the mic path - the demo's headline feature - was
+    the one path this never showed up on.
+    """
+
+    def test_filename_tracks_the_container(self):
+        assert _filename_for("audio/webm;codecs=opus") == "audio.webm"
+        assert _filename_for("audio/wav") == "audio.wav"
+        assert _filename_for("audio/mp4") == "audio.mp4"
+        assert _filename_for("AUDIO/OGG") == "audio.ogg"
+
+    def test_unknown_container_does_not_claim_a_format(self):
+        # .bin makes the provider sniff the bytes; a wrong extension invites it
+        # to trust the label and mis-decode.
+        assert _filename_for("application/octet-stream") == "audio.bin"
+        assert _filename_for("") == "audio.bin"
+
+    @pytest.mark.parametrize("cls,key_env", [(ElevenLabsSTT, "k"), (SarvamSTT, "k")])
+    def test_declared_mime_reaches_the_request_body(self, cls, key_env, monkeypatch):
+        seen = {}
+
+        def fake_urlopen(req, timeout=None):
+            seen["body"] = req.data
+            return _FakeResponse({"text": "hello", "transcript": "hello", "words": []})
+
+        monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+        cls(api_key=key_env).transcribe(b"\x1aE\xdf\xa3fake", mime="audio/webm;codecs=opus")
+        body = seen["body"].decode("utf-8", errors="replace")
+        assert 'filename="audio.webm"' in body
+        assert "audio/webm" in body
+        assert 'filename="audio.wav"' not in body
+
+    def test_harness_forwards_mime_to_the_provider(self):
+        from vrag.embed.encoder import HashingEncoder
+        from vrag.harness.orchestrator import RAGHarness
+        from vrag.index.hybrid import HybridRetriever
+        from vrag.contracts import Chunk, Transcript
+
+        seen = {}
+
+        class RecordingSTT:
+            name = "recording"
+            available = True
+
+            def transcribe(self, audio, language="en-IN", mime="audio/wav"):
+                seen["mime"] = mime
+                return Transcript(text="what is a corporation", confidence=0.9)
+
+        enc = HashingEncoder(64)
+        chunks = [Chunk(chunk_id="p1", text="A corporation is a legal entity.")]
+        h = RAGHarness(HybridRetriever.build(chunks, enc), enc)
+        h.answer_audio(b"bytes", RecordingSTT(), mime="audio/webm;codecs=opus")
+        assert seen["mime"] == "audio/webm;codecs=opus"

@@ -23,6 +23,26 @@ from vrag.contracts import Transcript
 STT_URL = "https://api.elevenlabs.io/v1/speech-to-text"
 DEFAULT_MODEL = "scribe_v1"
 
+# Filename extension per container. The multipart filename was hardcoded to
+# "audio.wav" while the browser sends WebM/Opus, so an upload arrived claiming to
+# be a WAV and disagreeing with its own bytes. Providers that route on the
+# filename or the declared type will reject or mis-decode that.
+_MIME_EXT = {
+    "audio/wav": "wav", "audio/x-wav": "wav", "audio/wave": "wav",
+    "audio/webm": "webm", "video/webm": "webm",
+    "audio/ogg": "ogg", "audio/opus": "opus",
+    "audio/mpeg": "mp3", "audio/mp3": "mp3",
+    "audio/mp4": "mp4", "audio/x-m4a": "m4a", "audio/aac": "aac",
+    "audio/flac": "flac", "audio/x-flac": "flac",
+}
+
+
+def _filename_for(mime: str) -> str:
+    """'audio/webm;codecs=opus' -> 'audio.webm'. Unknown types keep .bin so the
+    provider sniffs the bytes rather than trusting a wrong extension."""
+    base = (mime or "").split(";")[0].strip().lower()
+    return f"audio.{_MIME_EXT.get(base, 'bin')}"
+
 
 def _multipart(fields: dict[str, str], file_field: str, filename: str, data: bytes, mime: str):
     boundary = f"----vrag{uuid.uuid4().hex}"
@@ -57,7 +77,9 @@ class ElevenLabsSTT:
         lang = (language or "en").split("-")[0]
         if lang:
             fields["language_code"] = lang
-        body, content_type = _multipart(fields, "file", "audio.wav", audio_bytes, mime)
+        body, content_type = _multipart(
+            fields, "file", _filename_for(mime), audio_bytes, mime
+        )
         req = urllib.request.Request(
             STT_URL, data=body, headers={"xi-api-key": self.api_key, "Content-Type": content_type}
         )

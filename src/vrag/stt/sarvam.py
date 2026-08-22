@@ -27,6 +27,7 @@ import urllib.request
 import uuid
 
 from vrag.contracts import Transcript
+from vrag.stt.elevenlabs import _filename_for
 
 STT_URL = "https://api.sarvam.ai/speech-to-text"
 DEFAULT_MODEL = "saarika:v2.3"
@@ -63,7 +64,12 @@ class SarvamSTT:
         if not self.available:
             raise RuntimeError("SARVAM_API_KEY not set")
         fields = {"model": self.model, "language_code": language or "unknown"}
-        body, content_type = _multipart(fields, "file", "audio.wav", audio_bytes, mime)
+        # Same fix as ElevenLabs: the browser records WebM/Opus, so a hardcoded
+        # "audio.wav" made the filename contradict both the declared type and the
+        # bytes. Shared helper so the two providers cannot drift.
+        body, content_type = _multipart(
+            fields, "file", _filename_for(mime), audio_bytes, mime
+        )
         req = urllib.request.Request(
             STT_URL,
             data=body,
