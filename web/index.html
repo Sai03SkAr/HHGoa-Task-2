@@ -231,6 +231,22 @@ function stopLevelMeter(){
 async function toggleMic(){
   if(rec && rec.state === 'recording'){ rec.stop(); return; }
   $('err').textContent = '';
+
+  // Browsers do not merely refuse getUserMedia on an insecure origin - they omit
+  // navigator.mediaDevices entirely, so the call below would die with an opaque
+  // "cannot read properties of undefined" and send someone hunting for a bug in
+  // the recorder. Name the actual cause instead: this is the single most likely
+  // way the mic fails for a remote user, and the reason the deploy has to be
+  // HTTPS (scripts/serve_public.sh).
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    $('err').textContent = window.isSecureContext
+      ? 'This browser does not support microphone capture. Try Chrome, Edge or Safari.'
+      : 'Microphone blocked: this page is on an insecure origin (' + location.protocol
+        + '//). Browsers only allow mic access over https:// or on localhost. '
+        + 'Open the https:// tunnel URL instead.';
+    return;
+  }
+
   let stream;
   try{
     stream = await navigator.mediaDevices.getUserMedia({audio:true});

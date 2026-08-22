@@ -12,7 +12,7 @@ explicit refusal when the system shouldn't answer.
 ```bash
 uv venv --python 3.12 .venv
 uv pip install pydantic pytest fastapi uvicorn httpx numpy hnswlib fastembed datasets python-multipart
-PYTHONPATH=src .venv/bin/python -m pytest tests/     # 409 tests, fully offline, ~1s
+PYTHONPATH=src .venv/bin/python -m pytest tests/     # 415 tests, fully offline, ~1s
 ```
 
 Build the corpus — the parquet symlinks are machine-specific and untracked:
@@ -176,5 +176,5 @@ src/vrag/
   llm/  stt/       provider implementations + mocks
   bench/           retrieval · latency · guardrail evaluation
   api/             FastAPI server
-tests/             200+ tests, no network required
+tests/             415 tests, no network required
 ```

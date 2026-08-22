@@ -138,13 +138,20 @@ seconds, says so loudly, and automatically opens a new one. Be aware the new add
 is **different** — a restart cannot bring the old link back, so if that happens you
 will need to re-send the new address.
 
-### The permanent fix, if anyone is willing
+### About the "just deploy it properly" option
 
-If any of the three of you will put a **credit card on Fly.io**, this entire problem
-disappears and you get a stable address that survives a laptop restart. The deployment
-files are already written. Fly.io and Hugging Face both refuse to deploy without a card
-on file — that was tested, it isn't an oversight. **Nothing gets charged** at this size,
-but a card must exist. Your call; the tunnel does work without it.
+You already decided: **no card, anywhere.** I'm not reopening that — I'm only
+recording what it costs, so nobody wastes time tonight rediscovering it.
+
+Fly.io and Hugging Face Spaces both hard-fail with a `402 Payment Required` without a
+card on file, even to stay inside their free tiers. Koyeb dropped its free compute
+tier, and at 512 MB could never have run this anyway (the speech model alone is
+795 MB). All three were actually tried and the errors are recorded in
+`PERSON_A_HANDOFF.md`. The `Dockerfile` and `fly.toml` are written and ready if that
+constraint ever changes.
+
+**So the tunnel is the answer, not a compromise** — it serves the full benchmarked
+index over real HTTPS. It just has to be running when someone looks.
 
 ---
 

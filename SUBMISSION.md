@@ -72,7 +72,7 @@ suspiciously perfect table. Detail: [bench_results/MULTILINGUAL.md §4](bench_re
 
 ## Before freezing
 
-- [x] `pytest tests/` green — **409 passing, 0 failing** (Aug 21)
+- [x] `pytest tests/` green — **415 passing, 0 failing** (Aug 21)
 - [x] `.env` not committed; no keys in history — verified clean
 - [x] Public HTTPS URL verified end to end: all endpoints 200, all guardrail categories
       refusing, core RAG 12–27 ms at the full 4,000 docs

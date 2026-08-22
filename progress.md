@@ -1,7 +1,11 @@
 # Progress Tracker
 
-**Last updated:** Aug 21, 2026 · branch `sai` (Person A `johniton` + Person B + Person C `sai-person-c` all merged)
-**Test status: 409 passing, 0 failing**, fully offline, ~1s
+**Last updated:** Aug 22, 2026 · branch **`main`** — every branch is now merged into it
+**Test status: 415 passing, 0 failing**, fully offline
+
+All five branches (`sai`, `sai-person-c`, `johniton`, `harsh`, `origin/sai`) were
+ancestors of `harsh`, so `main` fast-forwarded to it with no conflicts and nothing
+stranded. **`main` is the submission branch; the others are history.**
 
 Read this file first if you are picking up the project. It records what is done,
 what is proven by measurement, what is broken, and what is left.
@@ -15,7 +19,7 @@ Companion docs: [CONTEXT.md](CONTEXT.md) (pick it up cold) · [plan.md](plan.md)
 ```bash
 uv venv --python 3.12 .venv
 uv pip install pydantic pytest fastapi uvicorn httpx numpy hnswlib fastembed datasets python-multipart
-PYTHONPATH=src .venv/bin/python -m pytest tests/     # 409 tests, offline, ~1s
+PYTHONPATH=src .venv/bin/python -m pytest tests/     # 415 tests, offline, ~1s
 ```
 
 Build the corpus (the parquet symlinks are machine-specific and untracked):
@@ -61,7 +65,7 @@ running the merged system, not only the suite:
 
 | Check | Result |
 |---|---|
-| Full test suite | ✅ 409 passing, 0 failing |
+| Full test suite | ✅ 415 passing, 0 failing |
 | Server boot, 3-language index | ✅ `{"ready":true,"languages":["en","hi","ta"]}` |
 | `/ask` English · Hindi · Tamil | ✅ all answer; Tamil retrieves a weak passage (expected, R@5 0.299) |
 | Guardrails: injection ×3 langs | ✅ all refused, `reason=injection` |
@@ -74,6 +78,17 @@ running the merged system, not only the suite:
 
 **The merge is functionally sound.** Three real defects were found by doing this —
 all fixed, see §4.
+
+### Second review pass (Aug 22, on merged `main`)
+
+Re-reading the combined tree end to end — rather than only running its tests — found
+three more, bugs 13–15 in §4. The one worth singling out is **#13**: the extractive
+fast path was thresholding the RRF score, which is the *same* defect as bug #4 in a
+second location, still there because nothing re-checked the other call site after #4
+was fixed. It is invisible today (with no key, both branches are local) and becomes
+decisive the moment `GROQ_API_KEY` is set, since it decides whether the real model is
+called at all. **A fixed bug is not a fixed class of bug** — that is the lesson worth
+carrying out of this project.
 
 ---
 
@@ -143,6 +158,9 @@ must be a persistent VM, never scale-to-zero.
 | 10 | ElevenLabs confidence leak on non-speech | `[static]` returned as a confident transcript | ✅ count only `type="word"` |
 | 11 | Extractive picked the wrong sentence (backwards length penalty) | returned "McDonalds Corporation is recognizable" over the actual definition | ✅ |
 | 12 | Proposition chunking dropped conjunctions | "founded in 1998 **and** it grew" → "founded in 1998 it grew" | ✅ |
+| 13 | **Extractive fast path thresholded the RRF score** | Same defect as #4, surviving in a second place because nothing re-checked it after the gate was fixed. `fast_path_score = 0.032` vs RRF meant the test was "did dense and BM25 both rank this top-4" — *retriever agreement*, not similarity. A passage retrieved at cosine 0.95 that BM25 disagreed about went to the LLM; one both weakly agreed on at 0.55 skipped it. Invisible with no key (both branches local) and decisive the moment one is added | ✅ reads `top_dense_score`, default 0.75; 3 tests |
+| 14 | Harness could raise, contradicting its own contract | `orchestrator.py` documents "no path can raise: every failure maps to a typed refusal". `first_working` raises when every tier fails, and the terminal extractive tier is appended only when no generator is *already* named `extractive` — so a caller supplying a failing one under that name got a 500 | ✅ typed refusal + `generate_failed:*`; 1 test |
+| 15 | Mic failure on HTTP reported an opaque `TypeError` | Browsers omit `navigator.mediaDevices` entirely on insecure origins rather than refusing the call, so the real cause (needs HTTPS) was never shown — on the one feature whose whole deployment story is about HTTPS | ✅ explicit secure-context check |
 
 Every one has a regression test named after the failure.
 
@@ -197,6 +215,15 @@ tested against mocks; none has met a real model.
   the direct evidence for requirement #6.
 - **C4 leftovers** — tune `StageBudgets.generate_ms` (still 2500 ms, chosen before any
   real generation existed); test the fallback chain against a revoked key, not a stub.
+- **C6 (new, Aug 22)** — calibrate `PipelineConfig.fast_path_score`. Now correctly a
+  cosine threshold (bug #13) but set to a principled 0.75, not a measured value.
+  Choosing it properly means comparing extractive against real LLM answers per score
+  band. Until then it is the knob deciding how often the model is called at all.
+
+> **Do C1 first and re-read bug #13 before trusting any real-LLM result.** Until
+> Aug 22 the fast path routed on retriever agreement, so a naive "add the key and run
+> the benchmark" would have produced numbers where the LLM was bypassed on a roughly
+> arbitrary half of queries.
 
 ### Needs a human with hardware
 - **Real mic audio for the STT benchmark.** All 30 clips are gTTS. Reference texts and
