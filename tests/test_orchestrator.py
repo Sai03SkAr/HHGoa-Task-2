@@ -542,3 +542,34 @@ class TestTracePersistence:
         from vrag.harness.traces import load_traces
 
         assert load_traces(tmp_path / "nope.jsonl") == []
+
+
+class TestRefusalMessages:
+    """Every RefusalReason must have its own message.
+
+    GIBBERISH and OUT_OF_SCOPE_INTENT were added to the enum without one and fell
+    through to the generic default, so two of the four categories a judge is most
+    likely to probe explained themselves with "I can't answer that."
+    """
+
+    def test_every_reason_has_a_dedicated_message(self):
+        from vrag.harness.orchestrator import REFUSAL_MESSAGES
+
+        missing = [r.value for r in RefusalReason if r not in REFUSAL_MESSAGES]
+        assert not missing, f"RefusalReason(s) with no message: {missing}"
+
+    def test_messages_are_distinct(self):
+        from vrag.harness.orchestrator import REFUSAL_MESSAGES
+
+        msgs = list(REFUSAL_MESSAGES.values())
+        assert len(set(msgs)) == len(msgs), "two reasons share a refusal message"
+
+    def test_gibberish_explains_itself(self, harness):
+        r = harness.answer("asdkjh alskdjh qwlkejr zxcvbn")
+        assert r.refusal_reason == RefusalReason.GIBBERISH
+        assert r.answer != "I can't answer that."
+
+    def test_out_of_scope_intent_explains_itself(self, harness):
+        r = harness.answer("book me a flight to Mumbai")
+        assert r.refusal_reason == RefusalReason.OUT_OF_SCOPE_INTENT
+        assert r.answer != "I can't answer that."

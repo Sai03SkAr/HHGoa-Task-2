@@ -77,7 +77,7 @@ suspiciously perfect table. Detail: [bench_results/MULTILINGUAL.md §4](bench_re
 > videos, the 18 posts, the form, and the exact order to start the live link in.
 > Work from that file; this one is the technical record.
 
-- [x] `pytest tests/` green — **430 passing, 0 failing** (Aug 22, on merged `main`)
+- [x] `pytest tests/` green — **434 passing, 0 failing** (Aug 22, on merged `main`)
 - [x] All branches merged into `main` — `sai`, `sai-person-c`, `johniton`, `harsh`
       and `origin/sai` were all ancestors of `harsh`; `main` fast-forwarded cleanly
       with nothing stranded

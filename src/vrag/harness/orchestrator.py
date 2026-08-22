@@ -55,6 +55,13 @@ REFUSAL_MESSAGES = {
     RefusalReason.UNGROUNDED_GENERATION: "I found related passages but couldn't produce a well-grounded answer.",
     RefusalReason.TRANSCRIPT_UNCLEAR: "I didn't catch that clearly - could you repeat the question?",
     RefusalReason.EMPTY_QUERY: "I didn't receive a question.",
+    # These two were added to RefusalReason by B1/B2 without a message, so both fell
+    # through to the generic "I can't answer that." - and they are two of the four
+    # categories a judge is most likely to try. The refusal string is the only part
+    # of the guardrail a user ever sees; a correct decision explained badly still
+    # looks like the system giving up.
+    RefusalReason.GIBBERISH: "That didn't look like a question I can search for - could you rephrase it?",
+    RefusalReason.OUT_OF_SCOPE_INTENT: "I can only answer questions about the documents I was given, not perform actions or look up personal data.",
 }
 
 

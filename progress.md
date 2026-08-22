@@ -1,7 +1,7 @@
 # Progress Tracker
 
 **Last updated:** Aug 22, 2026 · branch **`main`** — every branch is now merged into it
-**Test status: 430 passing, 0 failing**, fully offline
+**Test status: 434 passing, 0 failing**, fully offline
 
 All five branches (`sai`, `sai-person-c`, `johniton`, `harsh`, `origin/sai`) were
 ancestors of `harsh`, so `main` fast-forwarded to it with no conflicts and nothing
@@ -19,7 +19,7 @@ Companion docs: [CONTEXT.md](CONTEXT.md) (pick it up cold) · [plan.md](plan.md)
 ```bash
 uv venv --python 3.12 .venv
 uv pip install pydantic pytest fastapi uvicorn httpx numpy hnswlib fastembed datasets python-multipart
-PYTHONPATH=src .venv/bin/python -m pytest tests/     # 430 tests, offline, ~1s
+PYTHONPATH=src .venv/bin/python -m pytest tests/     # 434 tests, offline, ~1s
 ```
 
 Build the corpus (the parquet symlinks are machine-specific and untracked):
@@ -65,7 +65,7 @@ running the merged system, not only the suite:
 
 | Check | Result |
 |---|---|
-| Full test suite | ✅ 430 passing, 0 failing |
+| Full test suite | ✅ 434 passing, 0 failing |
 | Server boot, 3-language index | ✅ `{"ready":true,"languages":["en","hi","ta"]}` |
 | `/ask` English · Hindi · Tamil | ✅ all answer; Tamil retrieves a weak passage (expected, R@5 0.299) |
 | Guardrails: injection ×3 langs | ✅ all refused, `reason=injection` |
@@ -78,6 +78,29 @@ running the merged system, not only the suite:
 
 **The merge is functionally sound.** Three real defects were found by doing this —
 all fixed, see §4.
+
+### Re-verified live on merged `main` (Aug 22, 19:00 IST)
+
+Full 4,000-doc index, real server, real HTTP — not the test suite:
+
+| Check | Result |
+|---|---|
+| Startup | ✅ `{"ready":true,"docs":4000,"chunks":12000,"build_s":207.5,"languages":["en","hi","ta"]}` |
+| `/health` provider honesty | ✅ `llm:"extractive"`, `stt:"elevenlabs"` — reports what actually resolved |
+| `/ask` en · hi · ta, in-corpus | ✅ all three answer with 5 citations, core 12–18 ms |
+| Out-of-corpus question (hi) | ✅ correctly refused — *not* a regression, the answer genuinely is not in a 4,000-passage slice |
+| Injection × 3 languages | ✅ all `reason=injection` |
+| Unsafe · empty · out-of-scope intent | ✅ all refused, each with its own reason |
+| Gibberish latin + Devanagari + Tamil | ✅ all `reason=gibberish` |
+| **Tamil routing** | ✅ `path=full` — the new fast-path exclusion fires live; English/Hindi still take `extractive` |
+| `/ask/stream` SSE | ✅ `meta` → `token`* → `done` |
+| `/latency`, `/stats` | ✅ percentiles + per-stage, persisted traces survive restart |
+| `/` web UI | ✅ 200, 12.5 KB, insecure-origin mic check present |
+
+One user-visible gap surfaced only by doing this: `GIBBERISH` and `OUT_OF_SCOPE_INTENT`
+had no refusal message and fell through to a generic *"I can't answer that."* — two of
+the four categories a judge is most likely to try. Fixed, with a test asserting every
+`RefusalReason` has its own distinct message.
 
 ### Second review pass (Aug 22, on merged `main`)
 
@@ -165,6 +188,8 @@ must be a persistent VM, never scale-to-zero.
 | 13 | **Extractive fast path thresholded the RRF score** | Same defect as #4, surviving in a second place because nothing re-checked it after the gate was fixed. `fast_path_score = 0.032` vs RRF meant the test was "did dense and BM25 both rank this top-4" — *retriever agreement*, not similarity. A passage retrieved at cosine 0.95 that BM25 disagreed about went to the LLM; one both weakly agreed on at 0.55 skipped it. Invisible with no key (both branches local) and decisive the moment one is added | ✅ reads `top_dense_score`, default 0.75; 3 tests |
 | 14 | Harness could raise, contradicting its own contract | `orchestrator.py` documents "no path can raise: every failure maps to a typed refusal". `first_working` raises when every tier fails, and the terminal extractive tier is appended only when no generator is *already* named `extractive` — so a caller supplying a failing one under that name got a 500 | ✅ typed refusal + `generate_failed:*`; 1 test |
 | 15 | Mic failure on HTTP reported an opaque `TypeError` | Browsers omit `navigator.mediaDevices` entirely on insecure origins rather than refusing the call, so the real cause (needs HTTPS) was never shown — on the one feature whose whole deployment story is about HTTPS | ✅ explicit secure-context check |
+| 16 | **`/voice` never forwarded the audio container type** | `answer_audio` dropped the `mime` argument the STT protocol already defined, and both providers hardcoded an `audio.wav` multipart filename — so every browser upload was declared a WAV whose bytes were WebM/Opus. Hidden because the live STT verification used WAV files from the benchmark: the mic button was the one path a real key had never exercised | ✅ mime plumbed through; filename derived from it; 6 tests |
+| 17 | Two refusal reasons had no message | `GIBBERISH` and `OUT_OF_SCOPE_INTENT` fell through to a generic "I can't answer that." — two of the four categories a judge is most likely to try. A correct decision explained badly still reads as the system giving up | ✅ dedicated messages; test asserts every reason has a distinct one |
 
 Every one has a regression test named after the failure.
 
@@ -194,9 +219,31 @@ cross-lingual indexing that gave Tamil its 7.5× retrieval gain destroyed its ab
 refuse.** One change, both effects — and the retrieval benchmark alone could not have
 revealed the second.
 
-Fixing it needs a different signal, not a different threshold: an answerability
-cross-encoder over top-1 (≤20 ms budget), a Tamil-stronger encoder, or per-script
-margin thresholds (`MIN_DENSE_MARGIN` is currently 0.0 and untested).
+Fixing it needs a different signal, not a different threshold.
+
+**Two candidates have now been tried and both failed, which narrows it usefully:**
+
+| candidate | Tamil AUC | outcome |
+|---|---|---|
+| `MIN_DENSE_MARGIN` (top1 − top2) | 0.516 | ruled out — *worse* than the score in en and hi |
+| **anchor-language scoring** (Aug 22) | 0.491 → **0.555** | real gain, still ~chance — **rejected** |
+
+The anchor attempt is written up in full at [MULTILINGUAL.md §4b](bench_results/MULTILINGUAL.md).
+The short version: score the gate against the *English* side of the aligned corpus, so
+the comparison stops being same-language. It works in the direction the diagnosis
+predicts and it is nowhere near enough — at a 0.45 threshold it refuses 43.3% of
+answerable Tamil questions to catch 42.9% of unanswerable ones, which is the diagonal.
+
+**The part worth remembering:** the same experiment measured **0.669 at 1,500 docs /
+78 queries** and did not replicate at 4,000 / 200. A 78-query sample has a standard
+error of roughly ±0.07 on an AUC in this range — the size of the entire claimed effect.
+Had it shipped on the small run, Tamil would have gained a refusal policy that refuses
+at random *and the guardrail table would have looked better*.
+
+So the remaining options are unchanged and now better justified: an answerability
+cross-encoder over top-1 (≤20 ms budget against a 10.4 ms P50), or a Tamil-stronger
+encoder that attacks the upstream cause — hit@5 of 0.305 is what generates 139 misses
+in the first place.
 
 ---
 
