@@ -131,6 +131,26 @@ class TestExtractiveFastPath:
         assert not r.abstained
         assert r.path == "full", "weak retrieval should reach the provider chain"
 
+    def test_tamil_never_takes_the_fast_path(self):
+        """Skipping the LLM requires a confidence score that means something.
+
+        Tamil's gate signal is at chance (AUC 0.489) and its same-language cosines
+        are the highest of any language, so a cosine fast path fires on 73% of
+        Tamil queries of which 70% retrieved nothing relevant. Routing those to the
+        model keeps the only component that can still read the passage and answer
+        INSUFFICIENT_CONTEXT.
+        """
+        h = self._harness(fast_path_score=0.05)
+        r = h.answer("\u0ba4\u0bae\u0bbf\u0bb4\u0bcd \u0b95\u0bc7\u0bb3\u0bcd\u0bb5\u0bbf \u0b8e\u0ba9\u0bcd\u0ba9 \u0b95\u0bbe\u0bb0\u0bcd\u0baa\u0bb0\u0bc7\u0bb7\u0ba9\u0bcd")
+        assert r.path != "extractive", "Tamil must reach the provider chain"
+
+    def test_hindi_and_english_still_use_the_fast_path(self):
+        """The exclusion is Tamil-specific and evidence-based, not a blanket
+        disable for non-Latin scripts - Hindi's gate signal works (AUC 0.680)."""
+        h = self._harness(fast_path_score=0.05)
+        assert h.answer("what is a corporation").path == "extractive"
+        assert h.answer("\u092d\u093e\u0930\u0924 \u0915\u0940 \u0930\u093e\u091c\u0927\u093e\u0928\u0940 \u0915\u094d\u092f\u093e \u0939\u0948").path == "extractive"
+
     def test_threshold_is_not_on_the_rrf_scale(self):
         """The old default (0.032) was an RRF value; on the cosine scale it is
         so low that everything qualifies. Pin that it no longer decides routing."""

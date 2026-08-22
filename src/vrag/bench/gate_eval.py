@@ -53,7 +53,11 @@ from vrag.bench.retrieval_eval import base_doc_id
 from vrag.chunking.strategies import CrossLingualChunking, PassageNativeChunking
 from vrag.data.ingest import load_corpus
 from vrag.embed.encoder import get_encoder
-from vrag.guardrails.retrieval_gate import detect_script, threshold_for
+from vrag.guardrails.retrieval_gate import (
+    anchor_threshold_for,
+    detect_script,
+    threshold_for,
+)
 from vrag.index.hybrid import HybridRetriever
 
 
@@ -103,8 +107,18 @@ def evaluate_language(retriever, queries, lang: str, k: int = 5) -> dict:
     # absolute similarity is high, which is exactly Tamil's failure mode.
     hit_margins: list[float] = []
     miss_margins: list[float] = []
+    # Third candidate: the best cosine against ANCHOR-language (English) chunks
+    # only. `score` above is measured against whichever language matched best,
+    # which for a Tamil query is an aligned Tamil passage - a same-language
+    # comparison that scores high on surface similarity regardless of relevance.
+    # The anchor comparison keeps the cross-lingual gap that leaves room for
+    # relevance to show up in the number. See guardrails/retrieval_gate.py.
+    hit_anchor: list[float] = []
+    miss_anchor: list[float] = []
     would_abstain_on_hit = would_abstain_on_miss = 0
+    anchor_abstain_on_hit = anchor_abstain_on_miss = 0
     threshold = None
+    anchor_thr = None
 
     for q in queries:
         text = q.query_in(lang)
@@ -121,16 +135,24 @@ def evaluate_language(retriever, queries, lang: str, k: int = 5) -> dict:
 
         score = res.top_dense_score
         margin = res.dense_margin
+        anchor = res.anchor_dense_score
         threshold = threshold_for(text)
+        anchor_thr = anchor_threshold_for(text)
         is_hit = hit_at_k(doc_ids, set(q.relevant_doc_ids), k) > 0
         if is_hit:
             hit_scores.append(score)
             hit_margins.append(margin)
             would_abstain_on_hit += score < threshold
+            if anchor is not None:
+                hit_anchor.append(anchor)
+                anchor_abstain_on_hit += anchor < anchor_thr
         else:
             miss_scores.append(score)
             miss_margins.append(margin)
             would_abstain_on_miss += score < threshold
+            if anchor is not None:
+                miss_anchor.append(anchor)
+                anchor_abstain_on_miss += anchor < anchor_thr
 
     n_hit, n_miss = len(hit_scores), len(miss_scores)
     return {
@@ -155,6 +177,15 @@ def evaluate_language(retriever, queries, lang: str, k: int = 5) -> dict:
         # wrong answer.
         "abstain_on_hit_rate": round(would_abstain_on_hit / max(n_hit, 1), 4),
         "abstain_on_miss_rate": round(would_abstain_on_miss / max(n_miss, 1), 4),
+        # The anchor-language candidate, scored identically so the two are
+        # directly comparable. `auc_anchor` is the headline: if it beats `auc`
+        # for a language, the gate has a usable signal it was not reading.
+        "anchor_threshold": anchor_thr,
+        "auc_anchor": round(auc(hit_anchor, miss_anchor), 4),
+        "hit_anchor": quantiles(hit_anchor),
+        "miss_anchor": quantiles(miss_anchor),
+        "anchor_abstain_on_hit_rate": round(anchor_abstain_on_hit / max(n_hit, 1), 4),
+        "anchor_abstain_on_miss_rate": round(anchor_abstain_on_miss / max(n_miss, 1), 4),
     }
 
 
@@ -173,9 +204,10 @@ def verdict(auc_value: float) -> str:
 def format_table(rows: list[dict]) -> str:
     hdr = (
         f"| {'lang':4s} | {'thr':>5s} | {'hit@5':>6s} | {'AUC score':>9s} | "
-        f"{'AUC margin':>10s} | {'verdict (score)':22s} | "
+        f"{'AUC margin':>10s} | {'AUC anchor':>10s} | {'verdict (anchor)':22s} | "
         f"{'hit med':>7s} | {'miss med':>8s} | {'gap':>6s} | "
-        f"{'abstain|hit':>11s} | {'abstain|miss':>12s} |"
+        f"{'abstain|hit':>11s} | {'abstain|miss':>12s} | "
+        f"{'anch ab|hit':>11s} | {'anch ab|miss':>12s} |"
     )
     sep = "|" + "|".join("-" * len(c) for c in hdr.split("|")[1:-1]) + "|"
     lines = [hdr, sep]
@@ -184,10 +216,13 @@ def format_table(rows: list[dict]) -> str:
         mm = r["miss_scores"].get("median", float("nan"))
         lines.append(
             f"| {r['lang']:4s} | {r['threshold']:5.2f} | {r['hit_rate@5']:6.3f} | "
-            f"{r['auc']:9.3f} | {r['auc_margin']:10.3f} | {verdict(r['auc']):22s} | "
+            f"{r['auc']:9.3f} | {r['auc_margin']:10.3f} | {r['auc_anchor']:10.3f} | "
+            f"{verdict(r['auc_anchor']):22s} | "
             f"{hm:7.3f} | {mm:8.3f} | "
             f"{hm - mm:6.3f} | {r['abstain_on_hit_rate']:11.3f} | "
-            f"{r['abstain_on_miss_rate']:12.3f} |"
+            f"{r['abstain_on_miss_rate']:12.3f} | "
+            f"{r['anchor_abstain_on_hit_rate']:11.3f} | "
+            f"{r['anchor_abstain_on_miss_rate']:12.3f} |"
         )
     return "\n".join(lines)
 
@@ -231,7 +266,7 @@ def main():
         row["eval_s"] = round(time.perf_counter() - t1, 1)
         rows.append(row)
         print(f"  [{lang}] AUC(score)={row['auc']:.3f} AUC(margin)={row['auc_margin']:.3f} "
-              f"hit@5={row['hit_rate@5']:.3f}", flush=True)
+              f"AUC(anchor)={row['auc_anchor']:.3f} hit@5={row['hit_rate@5']:.3f}", flush=True)
 
     print("\n" + format_table(rows))
 

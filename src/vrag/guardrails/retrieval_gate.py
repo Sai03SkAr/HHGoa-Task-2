@@ -118,31 +118,66 @@ SCRIPT_OFFSETS: dict[str, float] = {"latin": 0.0}
 # the fix could not come from calibration, because no threshold separates two
 # populations that coincide.
 #
-# It comes from scoring a different comparison. The corpus is English-anchored;
-# the Indic renderings exist so that retrieval can FIND things. Judging
-# confidence in the anchor language restores the cross-lingual gap that leaves
-# room for relevance to show up. Measured per language, AUC:
+# The hypothesis: score a different comparison. The corpus is English-anchored;
+# the Indic renderings exist so retrieval can FIND things. Judging confidence in
+# the anchor language should restore the cross-lingual gap that leaves room for
+# relevance to show up.
+#
+# MEASURED, and it is not enough. 4,000 docs / 200 labelled queries, AUC:
 #
 #             top_dense_score   anchor (English) score
-#   English        0.516                 0.574
-#   Hindi          0.684                 0.715
-#   Tamil          0.466                 0.669      <- chance -> usable
+#   English        0.613                 0.616     (no change)
+#   Hindi          0.680                 0.680     (no change)
+#   Tamil          0.489                 0.553     (+0.064, still ~chance)
 #
-# Note the control in the same run: scoring Tamil against Tamil-only chunks gives
-# 0.461, i.e. chance. It is specifically the *anchor-language* comparison that
-# carries the signal, which is exactly what the §4 diagnosis predicted.
+# +0.064 in Tamil is a real, reproducible improvement and it is nowhere near
+# sufficient. On this module's own verdict scale 0.553 is still "none - threshold
+# is arbitrary", and the threshold sweep shows why: at every cut point Tamil's
+# false-abstention rate and its miss-catch rate move together (43.3% vs 42.9% at
+# 0.45), which is the signature of refusing at random. The best variant tried,
+# per-query-normalised anchor score (`z_en`), reaches only 0.595.
 #
-# Thresholds are per-script because the anchored score has a genuinely different
-# scale per query language - that IS the cross-lingual gap being exploited, not
-# noise to normalize away. Expressed as offsets so a sweep of ANCHOR_BASE still
-# moves every language together (the same reasoning as CROSS_LINGUAL_OFFSET).
+# An earlier run at 1,500 docs / 78 queries put Tamil anchor AUC at 0.669 and did
+# NOT replicate at full scale. That gap between a promising small sample and the
+# real number is worth more than the fix would have been - it is exactly the kind
+# of result that ships as a feature when nobody re-measures it.
+#
+# So MULTILINGUAL.md §4's conclusion stands unchanged: repairing Tamil abstention
+# needs a different CLASS of signal - an answerability cross-encoder over top-1,
+# or an encoder with genuine Tamil strength - not another statistic derived from
+# the same embedding space. Full write-up: MULTILINGUAL.md §4b.
+#
+# The machinery below is kept because it is cheap, correct, measured, and is the
+# scaffolding any future answerability signal plugs into. It is OFF, because a
+# 0.553 signal does not justify refusing real users' questions.
 ANCHOR_BASE = 0.55
 ANCHOR_OFFSETS: dict[str, float] = {"latin": 0.0, "deva": -0.10, "taml": -0.15}
 ANCHOR_DEFAULT_OFFSET = -0.15
 
-# OFF by default pending a full-corpus calibration - see the note in
-# check_retrieval_confidence. Flipping this changes what the system refuses.
+# OFF, on measurement rather than caution. Do not flip this without re-running
+# `python -m vrag.bench.gate_eval` and reading the auc_anchor column.
 USE_ANCHOR_SCORE = False
+
+
+# Scripts whose abstention signal is discriminative enough to be acted on.
+#
+# Measured AUC of the shipped gate signal (MULTILINGUAL.md §4): English 0.613,
+# Hindi 0.680, Tamil 0.489 - below chance. Anything at chance means the gate
+# cannot tell a good retrieval from a bad one, and callers that route on
+# "retrieval looks confident" are, for that script, routing on noise.
+#
+# Consumed by the extractive fast path, which skips the LLM when retrieval looks
+# confident. For Tamil that is actively harmful: 70% of Tamil queries retrieve
+# nothing relevant, Tamil cosines are the HIGHEST of any language (inflated by
+# same-language matching), so the fast path fires on 73% of Tamil queries and
+# 70% of those are misses. Skipping the model there discards the only component
+# left that can read the passage and say it does not answer the question.
+_NON_DISCRIMINATIVE_SCRIPTS = frozenset({"taml"})
+
+
+def gate_signal_is_usable(text: str) -> bool:
+    """False where `top_dense_score` is known not to separate hits from misses."""
+    return detect_script(text) not in _NON_DISCRIMINATIVE_SCRIPTS
 
 
 def anchor_threshold_for(text: str, base: float | None = None) -> float:

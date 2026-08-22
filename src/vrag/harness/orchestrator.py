@@ -35,7 +35,11 @@ from vrag.contracts import (
 )
 from vrag.guardrails.grounding import check_grounding
 from vrag.guardrails.input_gate import run_input_gate
-from vrag.guardrails.retrieval_gate import check_retrieval_confidence, threshold_for
+from vrag.guardrails.retrieval_gate import (
+    check_retrieval_confidence,
+    gate_signal_is_usable,
+    threshold_for,
+)
 from vrag.harness.cache import SemanticCache
 from vrag.harness.resilience import CircuitBreaker, RetryPolicy, call_with_retry, first_working
 from vrag.harness.tools import ToolRegistry, run_tool_loop, should_engage
@@ -327,8 +331,15 @@ class RAGHarness:
             return r
 
         # 6. Generate - fast path first, then the provider chain.
+        # "Retrieval looks confident, so skip the LLM" is only a valid inference
+        # where the confidence score means something. In Tamil it does not (AUC
+        # 0.489), and its inflated same-language cosines would fire the fast path
+        # on 73% of queries of which 70% retrieved nothing relevant. Sending those
+        # to the model instead keeps the one component that can still read the
+        # passage and answer INSUFFICIENT_CONTEXT.
         used_fast_path = (
             self.config.enable_extractive_fast_path
+            and gate_signal_is_usable(query)
             and result.top_dense_score >= self.config.fast_path_score
         )
         try:

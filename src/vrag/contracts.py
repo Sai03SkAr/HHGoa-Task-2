@@ -88,9 +88,12 @@ class RetrievalResult(BaseModel):
     # `top_dense_score` is measured against whichever language matched best, which
     # for a Tamil query is an aligned Tamil passage - a same-language comparison
     # that scores high on surface similarity whether or not the passage answers
-    # the question. Measured, that signal is worthless in Tamil (AUC 0.489) while
-    # the English-side score carries real information (0.669). See
-    # bench_results/MULTILINGUAL.md §4 and §4b.
+    # the question (AUC 0.489, below chance). Scoring against English instead
+    # lifts that to 0.553: real, reproducible, and still not enough to refuse on.
+    # Measured at 4,000 docs / 200 queries; see bench_results/MULTILINGUAL.md §4b.
+    #
+    # Populated whenever an anchor index exists, so `gate_eval` can keep measuring
+    # it even though the gate does not currently act on it.
     #
     # None when no anchor index was built, in which case the gate falls back to
     # `top_dense_score` and behaves exactly as before.
