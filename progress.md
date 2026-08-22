@@ -153,9 +153,27 @@ linguistic distance from English. Retrieval latency stays flat at ~10–13 ms p5
 > (first sentence of the top chunk) to the real `ExtractiveGenerator` (best
 > query-overlap sentence). Hindi +14% and Tamil +80%; English essentially flat.
 
-> The **grounding/hallucination rate is vacuous and must not be quoted.** The extractive
-> path copies context verbatim, so it is grounded by construction and cannot hallucinate.
-> `--real-llm` is the measurement requirement #6 actually asks for. Blocked on a key.
+### Answer quality with a REAL model (C5, Aug 22 — no longer blocked)
+
+`--real-llm --no-fast-path --pace-s 7`, 20 queries/language, `openai/gpt-oss-20b`.
+**87% of answers came from the real model** (52/60); the remaining 13% fell back to
+extractive on the token-per-minute cap and the run says so out loud — see D-014.
+
+| lang | extractive F1 | **real LLM F1** | change | cite ok | **abstain** | p50 |
+|---|---|---|---|---|---|---|
+| en | 0.241 | **0.374** | **+55%** | 0.696 | 0.050 | 893 ms |
+| hi | 0.175 | **0.380** | **+117%** | 0.765 | 0.250 | 921 ms |
+| ta | 0.083 | **0.271** | **+227%** | 0.933 | **0.200** | 1035 ms |
+
+**The most important number in this table is Tamil's abstain rate: 0.000 → 0.200.**
+§5 proves no threshold on the retrieval score can ever refuse a Tamil query — the hit
+and miss distributions coincide. The model can, because it reads the passage instead of
+scoring it. **The answerability check §5 asks for already exists; it is the LLM itself.**
+
+Caveats, stated: 20 queries/language is a small sample; 13% of answers are extractive
+contamination; citation validity *drops* under the real model (0.98 → 0.70–0.93) because
+it sometimes cites in prose rather than as a bare `[chunk_id]`. Do not quote the
+grounding rate as a hallucination rate yet — at this sample size it is directional.
 
 ### Memory & hosting — [MEMORY.md](bench_results/MEMORY.md)
 | component | peak RSS |

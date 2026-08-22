@@ -4,6 +4,8 @@ Speak a question in **English, Hindi or Tamil**, get a grounded, cited answer �
 explicit refusal when the system shouldn't answer.
 
 > **Start here:** [CONTEXT.md](CONTEXT.md) — pick the project up cold · [progress.md](progress.md) — live status, results, known bugs · [plan.md](plan.md) — design & rationale · [docs/DECISIONS.md](docs/DECISIONS.md) — decision log
+>
+> **Submitting?** [HOW_TO_SUBMIT.md](HOW_TO_SUBMIT.md) — step-by-step runbook · [REMAINING_WORK.md](REMAINING_WORK.md) — everything still open, with costs
 
 ---
 
