@@ -6,6 +6,103 @@ recorded here rather than quietly edited away.**
 
 ---
 
+## D-014 · A benchmark that silently measures its own fallback
+**Date:** Aug 22 · **Status:** fixed
+
+The first `--real-llm` run printed a clean table under the header
+`provider=groq:openai/gpt-oss-20b`. **Six of 90 answers came from Groq.** The other 84
+were produced by the terminal extractive tier after the provider hit its rate limit, and
+nothing in the output said so — the numbers were extractive numbers wearing the model's
+name.
+
+Two things hid it:
+
+- **`path` does not mean what it looks like.** It records whether the extractive *fast
+  path* was taken, so everything else is `"full"` — including a request that tried the
+  LLM, failed, and was served by the fallback. Tamil reported `{'full': 60}` while using
+  the model zero times.
+- **The fallback chain is designed to hide failures.** That is correct for a live
+  service and exactly wrong for a measurement. Resilience and instrumentation want
+  opposite things here, and nothing had reconciled them.
+
+The tell was in plain sight and nearly missed: **p50 latency of 12.79 ms for Tamil.** A
+real Groq call is ~450 ms. A "real LLM" benchmark reporting single-digit-millisecond
+latency is arithmetically impossible, and it printed without comment.
+
+`bench/answer_eval` now reads the provider the harness actually recorded per request,
+counts `degraded` reasons, and **prints a loud warning when under 95% of answers came
+from the real model**. It also gained `--pace-s`, because the binding constraint is
+Groq's **8,000 tokens per minute**, not its request count: the shipped pipeline sends
+five retrieved chunks, so one call costs **671 tokens** — about 12 calls per minute, not
+the ~20 a naive request-based estimate suggests.
+
+**The general point, which is the reason this is a decision and not a bugfix:** every
+number in this repo produced through the harness inherits the harness's fallback
+behaviour. A benchmark must report *which component answered*, or it is measuring
+whatever happened to survive.
+
+---
+
+## D-013 · First contact with a real model broke three things
+**Date:** Aug 22 · **Status:** fixed · **Closes C1, C2**
+
+`GROQ_API_KEY` arrived. The provider chain did not work — not "worked worse than
+expected", did not work at all — and **every one of these passed against the stubbed
+transport**, because the tests asserted the wire shape we believed in. D-008 flagged the
+risk ("written from the documented wire format; no key has ever been used"); this is
+what it cost.
+
+**1. No `User-Agent` → Cloudflare 403.** urllib sends `Python-urllib/3.12`. Groq sits
+behind Cloudflare, which rejects that signature with `error code: 1010` before the
+request reaches the API. Not auth, not Groq, not the model. Any UA fixes it.
+
+**2. The pinned models no longer exist.** `llama-3.3-70b-versatile` and
+`llama-3.1-8b-instant` both 404 with *"does not exist or you do not have access to it"*.
+Both Llama families are gone from the account's catalogue. The open question this repo
+carried for days — *70b for quality vs 8b for TTFT, measure before choosing* — was moot;
+neither candidate existed. **A pinned model id is a dependency with no lockfile.**
+
+Re-measured across everything the account can actually see:
+
+| model | answer | cites | exact `INSUFFICIENT_CONTEXT` |
+|---|---|---|---|
+| **`openai/gpt-oss-20b`** | **548 ms** | yes | **yes** — shipped |
+| `openai/gpt-oss-120b` | 2335 ms | yes | yes |
+| `groq/compound-mini` | 1694 ms | yes | yes |
+| `qwen/qwen3.6-27b` | 442 ms | yes | **no** — leaks `<think>` traces into content |
+
+The quality/latency tradeoff the old comment described is gone: the 120b is 4× slower
+for a byte-identical answer on this task. Qwen is disqualified on contract, not speed —
+it never emits the exact string `orchestrator.py` depends on.
+
+**3. The replacement models are reasoning models — a different contract.** gpt-oss spends
+completion tokens on a hidden `reasoning` channel before emitting any `content`, and
+`max_tokens` caps both together. At default effort, reasoning consumed **89–133 of a
+160-token budget**.
+
+That failed **asymmetrically by language**, which is what made it dangerous. Devanagari
+and Tamil tokenize far less efficiently than Latin script, so English still squeezed out
+an answer while **Hindi and Tamil returned empty content** — and `orchestrator.answer()`
+treats an empty generation as the model declining. **Every Hindi and Tamil question would
+have been silently refused by a system that looked healthy in English.** On a submission
+whose entire premise is three languages, tested in English, that ships.
+
+`reasoning_effort="low"` cuts reasoning to 11–13 tokens, answers all three languages with
+citations, and is *faster* (370–514 ms vs 500–640 ms). It also fixed a quality bug: at
+default effort the Hindi answer said *निग्रह* for *निगम*.
+
+**4. Citations come back full-width in Hindi.** The model cited `【psg:1】`, not `[psg:1]`.
+The ASCII-only citation regex left that marker in the answer, so `psg` counted as an
+unsupported content word against the grounding threshold and the citation was invisible
+to `answer_eval`'s validity check — **again visible only in Hindi**, reading as "the
+guardrail is worse in Hindi" rather than as a bracket-matching bug.
+
+**C1 verified live:** answers en/hi/ta in the question's own language, with citations,
+and emits exact `INSUFFICIENT_CONTEXT` on unanswerable context.
+**C2 verified live:** real provider streaming, **TTFT p50 410 ms vs 437 ms total**.
+
+---
+
 ## D-012 · Anchor-language abstention scoring: built, measured, **rejected**
 **Date:** Aug 22 · **Status:** implemented, default OFF, on evidence
 

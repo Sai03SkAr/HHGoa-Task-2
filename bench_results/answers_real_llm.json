@@ -1,0 +1,102 @@
+{
+  "provider": "groq:openai/gpt-oss-20b",
+  "rows": [
+    {
+      "lang": "en",
+      "n_scored": 19,
+      "n_answered": 19,
+      "n_abstained": 1,
+      "abstain_rate": 0.05,
+      "token_f1": 0.3735560216367297,
+      "exact_match": 0.0,
+      "citation_validity": 0.6956521739130435,
+      "n_citations": 23,
+      "ungrounded_retractions": 0,
+      "grounding_fire_rate": 0.0,
+      "paths": {
+        "full": 19
+      },
+      "providers": {
+        "extractive": 3,
+        "groq": 16,
+        "none": 1
+      },
+      "degraded": {
+        "embed_over_budget": 2,
+        "groq_failed": 3
+      },
+      "latency_ms": {
+        "p50": 892.753083997377,
+        "p70": 968.3936660003383,
+        "p90": 1601.2966250018508,
+        "p95": 2727.517083996645,
+        "p100": 9041.586415998609,
+        "mean": 1321.2653750504614,
+        "n": 20
+      }
+    },
+    {
+      "lang": "hi",
+      "n_scored": 15,
+      "n_answered": 15,
+      "n_abstained": 5,
+      "abstain_rate": 0.25,
+      "token_f1": 0.3795900551619958,
+      "exact_match": 0.0,
+      "citation_validity": 0.7647058823529411,
+      "n_citations": 17,
+      "ungrounded_retractions": 0,
+      "grounding_fire_rate": 0.0,
+      "paths": {
+        "full": 15
+      },
+      "providers": {
+        "extractive": 3,
+        "groq": 16,
+        "none": 1
+      },
+      "degraded": {
+        "groq_failed": 3,
+        "embed_over_budget": 1
+      },
+      "latency_ms": {
+        "p50": 920.8958749986778,
+        "p70": 1153.179042001284,
+        "p90": 3678.648166998755,
+        "p95": 3941.1374580013216,
+        "p100": 13084.47837499989,
+        "mean": 1824.2532207503245,
+        "n": 20
+      }
+    },
+    {
+      "lang": "ta",
+      "n_scored": 16,
+      "n_answered": 16,
+      "n_abstained": 4,
+      "abstain_rate": 0.2,
+      "token_f1": 0.2710539795742695,
+      "exact_match": 0.0,
+      "citation_validity": 0.9333333333333333,
+      "n_citations": 15,
+      "ungrounded_retractions": 0,
+      "grounding_fire_rate": 0.0,
+      "paths": {
+        "full": 16
+      },
+      "providers": {
+        "groq": 20
+      },
+      "degraded": {},
+      "latency_ms": {
+        "p50": 1035.426374997769,
+        "p70": 1133.9415419970464,
+        "p90": 1679.4667079993815,
+        "p95": 1717.7274999994552,
+        "p100": 1835.953249999875,
+        "mean": 1155.634072999237,
+        "n": 20
+      }
+    }
+  ]
+}

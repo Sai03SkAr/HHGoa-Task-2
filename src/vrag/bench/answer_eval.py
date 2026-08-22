@@ -102,17 +102,29 @@ def citation_validity(response, known_chunk_ids: set[str]) -> tuple[int, int]:
     cited = _CITE.findall(response.answer or "")
     if not cited:
         return 0, 0
-    valid = sum(1 for c in cited if c.strip("[]") in known_chunk_ids)
+    # Strip full-width brackets too - a live model cites as 【psg:1】 in Hindi,
+    # and .strip("[]") would leave those, scoring a valid citation as invalid.
+    valid = sum(1 for c in cited if c.strip("[]\u3010\u3011") in known_chunk_ids)
     return valid, len(cited)
 
 
-def evaluate(harness, queries, lang: str, known_ids: set[str]) -> dict:
+def evaluate(harness, queries, lang: str, known_ids: set[str], pace_s: float = 0.0) -> dict:
     f1s: list[float] = []
     ems: list[float] = []
     latencies: list[float] = []
     answered = abstained = ungrounded = 0
     cite_valid = cite_total = 0
     by_path: Counter[str] = Counter()
+    # WHICH GENERATOR ACTUALLY PRODUCED EACH ANSWER.
+    #
+    # `path` does not answer this. It records whether the extractive fast path was
+    # taken, so everything else is labelled "full" - including a request that tried
+    # the LLM, got rate-limited, and was quietly served by the terminal extractive
+    # tier. A --real-llm run on a throttled key therefore reported extractive
+    # numbers under the model's name, which is the single worst thing a benchmark
+    # can do. The harness already records the real provider in its trace; read it.
+    by_provider: Counter[str] = Counter()
+    degraded_hits: Counter[str] = Counter()
 
     for q in queries:
         text = q.query_in(lang)
@@ -122,9 +134,15 @@ def evaluate(harness, queries, lang: str, known_ids: set[str]) -> dict:
         if not text or not gold:
             continue
 
+        if pace_s:
+            time.sleep(pace_s)
         t0 = time.perf_counter()
         r = harness.answer(text)
         latencies.append((time.perf_counter() - t0) * 1000)
+        trace = harness.traces[-1] if harness.traces else {}
+        by_provider[str(trace.get("provider") or "none")] += 1
+        for d in r.degraded:
+            degraded_hits[d.split(":")[0]] += 1
 
         if r.abstained:
             abstained += 1
@@ -157,6 +175,8 @@ def evaluate(harness, queries, lang: str, known_ids: set[str]) -> dict:
         "ungrounded_retractions": ungrounded,
         "grounding_fire_rate": ungrounded / n,
         "paths": dict(by_path),
+        "providers": dict(by_provider),
+        "degraded": dict(degraded_hits),
         "latency_ms": summarize_latencies(latencies) if latencies else {},
     }
 
@@ -170,6 +190,20 @@ def main() -> None:
     ap.add_argument("--encoder", default="fastembed")
     ap.add_argument("--corpus", default="data/corpus")
     ap.add_argument("--out", default="bench_results/answers.json")
+    # Groq's free tier caps TOKENS per minute (8,000), not just requests. An
+    # unpaced run burns that in ~20 queries, then every later call 429s, the
+    # breaker opens, and the terminal extractive tier answers - producing a table
+    # of extractive numbers printed under the model's name.
+    ap.add_argument("--pace-s", type=float, default=2.8,
+                    help="seconds to wait between queries on --real-llm runs")
+    # The extractive fast path answers high-cosine queries without calling the
+    # model at all. That is correct for the shipped pipeline and wrong for THIS
+    # measurement: extractive copies context verbatim, so it is grounded by
+    # construction and cannot hallucinate. Leaving it on dilutes the hallucination
+    # rate with answers that were never at risk of being wrong.
+    ap.add_argument("--no-fast-path", action="store_true",
+                    help="route every query through the generator (use with --real-llm "
+                         "to measure the model itself rather than the blended pipeline)")
     ap.add_argument("--real-llm", action="store_true",
                     help="use GroqGenerator (needs GROQ_API_KEY); otherwise extractive/mock")
     a = ap.parse_args()
@@ -213,14 +247,46 @@ def main() -> None:
         retriever, encoder, generators=generators,
         # Caching would make the second occurrence of a repeated query free and
         # skew both the quality and latency figures.
-        config=PipelineConfig(enable_cache=False),
+        config=PipelineConfig(
+            enable_cache=False,
+            enable_extractive_fast_path=not a.no_fast_path,
+        ),
     )
 
     print(f"corpus={len(docs)} docs / {len(chunks)} chunks | queries={len(queries)} | provider={provider}")
-    rows = [evaluate(harness, queries, lang, known_ids) for lang in langs]
+    if a.real_llm and a.pace_s:
+        print(f"pacing {a.pace_s:.2f}s between queries to stay under the provider's "
+              f"tokens-per-minute cap (a throttled run silently measures the "
+              f"extractive fallback instead)")
+    rows = [
+        evaluate(harness, queries, lang, known_ids, pace_s=a.pace_s if a.real_llm else 0.0)
+        for lang in langs
+    ]
 
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps({"provider": provider, "rows": rows}, indent=2))
+
+    # Refuse to let a throttled run masquerade as a model measurement. The first
+    # --real-llm run this project ever did reported 0% real-model answers for
+    # Tamil under the header "provider=groq:openai/gpt-oss-20b", and nothing in
+    # the output said so.
+    if a.real_llm:
+        got: Counter[str] = Counter()
+        for r in rows:
+            got.update(r.get("providers", {}))
+        total = sum(got.values()) or 1
+        real = sum(n for k, n in got.items() if k.startswith(("groq", "cerebras")))
+        share = real / total
+        print(f"\nprovider mix (who actually generated each answer): {dict(got)}")
+        if share < 0.95:
+            print(
+                f"\n*** WARNING: only {share:.0%} of answers came from the real model. ***\n"
+                f"    The rest were served by the extractive fallback after the provider\n"
+                f"    failed - almost always the tokens-per-minute cap. THESE NUMBERS ARE\n"
+                f"    NOT A MODEL MEASUREMENT. Re-run with a larger --pace-s."
+            )
+        else:
+            print(f"{share:.0%} of answers came from {provider} - the measurement is real.")
 
     hdr = f"| {'lang':4s} | {'scored':>6s} | {'F1':>6s} | {'EM':>6s} | {'cite ok':>7s} | {'abstain':>7s} | {'p50 ms':>7s} |"
     print("\n" + hdr)
