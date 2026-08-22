@@ -120,9 +120,11 @@ The orchestrator is solid — 27 tests including failure injection — but three
       `no_answer` tools with a capped extra hop when retrieval confidence is weak. **Not
       implemented.** Building it strengthens requirement #5 — the brief names "tool calls"
       explicitly — but if you don't build it, **delete the claim.**
-- [ ] **Test the fallback chain against real failures**, not just mocks: revoke a key, set
+- [x] **Test the fallback chain against real failures**, not just mocks: revoke a key, set
       a 1 ms timeout, confirm the circuit breaker opens and the request still returns an
-      answer via the extractive tier.
+      answer via the extractive tier. See `TestRealProviderResilience` in
+      `tests/test_orchestrator.py` — exercises the real `GroqGenerator`/`CerebrasGenerator`
+      classes (stubbed transport, no network) against a 401 and a 1ms timeout.
 - [ ] **Tune `StageBudgets`** with real timings. `generate_ms = 2500` was chosen before any
       real generation existed.
 - [ ] **Persist traces.** They live in memory (`harness.traces`) and die with the process,

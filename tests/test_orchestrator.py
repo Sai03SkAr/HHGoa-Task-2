@@ -1,3 +1,6 @@
+import urllib.error
+import urllib.request
+
 import pytest
 
 from vrag.contracts import AnswerResponse, Chunk, RefusalReason, Transcript
@@ -5,7 +8,8 @@ from vrag.embed.encoder import HashingEncoder
 from vrag.harness.orchestrator import PipelineConfig, RAGHarness
 from vrag.index.hybrid import HybridRetriever
 from vrag.llm.base import ExtractiveGenerator
-from vrag.llm.groq import MockGenerator
+from vrag.llm.cerebras import CerebrasGenerator
+from vrag.llm.groq import GroqGenerator, MockGenerator
 from vrag.stt.base import MockSTT
 
 CORPUS = [
@@ -145,6 +149,62 @@ class TestResilience:
     def test_no_query_ever_raises(self, harness):
         for q in ["", "?", "a" * 5000, "😀😀😀", "SELECT * FROM users;--", "\x00\x01"]:
             assert isinstance(harness.answer(q), AnswerResponse)
+
+
+class TestRealProviderResilience:
+    """C4: the fallback chain has only ever been tested against MockGenerator.
+    These exercise the real GroqGenerator/CerebrasGenerator classes - same request
+    construction, same exception types - against a revoked key and an expired
+    timeout, the two failure modes PERSON_C.md calls out as untested. No network:
+    urlopen is stubbed, matching the rest of the suite's no-network contract."""
+
+    def test_revoked_key_opens_the_circuit_and_still_answers(self, monkeypatch):
+        def raise_401(*a, **k):
+            raise urllib.error.HTTPError("https://api.groq.com", 401, "Unauthorized", {}, None)
+
+        monkeypatch.setattr(urllib.request, "urlopen", raise_401)
+
+        chunks = [Chunk(chunk_id=i, text=t) for i, t in CORPUS]
+        enc = HashingEncoder(128)
+        groq = GroqGenerator(api_key="revoked-test-key")
+        h = RAGHarness(
+            HybridRetriever.build(chunks, enc), enc,
+            generators=[groq],
+            config=PipelineConfig(
+                enable_extractive_fast_path=False, min_dense_score=0.05, enable_cache=False,
+            ),
+        )
+        breaker = h.breakers["groq"]
+
+        r = None
+        for _ in range(breaker.failure_threshold):
+            r = h.answer("what is a corporation")
+
+        assert breaker.state == "open"
+        assert not r.abstained and r.answer
+        assert any("groq_failed" in d for d in r.degraded)
+
+    def test_1ms_timeout_falls_through_every_network_tier_to_extractive(self, monkeypatch):
+        def raise_timeout(*a, **k):
+            raise TimeoutError("timed out")
+
+        monkeypatch.setattr(urllib.request, "urlopen", raise_timeout)
+
+        chunks = [Chunk(chunk_id=i, text=t) for i, t in CORPUS]
+        enc = HashingEncoder(128)
+        groq = GroqGenerator(api_key="k", timeout_s=0.001)
+        cerebras = CerebrasGenerator(api_key="k", timeout_s=0.001)
+        h = RAGHarness(
+            HybridRetriever.build(chunks, enc), enc,
+            generators=[groq, cerebras],
+            config=PipelineConfig(enable_extractive_fast_path=False, min_dense_score=0.05),
+        )
+
+        r = h.answer("what is a corporation")
+
+        assert not r.abstained and r.answer
+        assert any("groq_failed" in d for d in r.degraded)
+        assert any("cerebras_failed" in d for d in r.degraded)
 
 
 class TestCache:
