@@ -72,7 +72,19 @@ suspiciously perfect table. Detail: [bench_results/MULTILINGUAL.md §4](bench_re
 
 ## Before freezing
 
-- [x] `pytest tests/` green — **415 passing, 0 failing** (Aug 21)
+> **The human-only half of this list now lives in [YOUR_TASKS.md](YOUR_TASKS.md)**,
+> written in plain language with step-by-step instructions — the Groq key, both
+> videos, the 18 posts, the form, and the exact order to start the live link in.
+> Work from that file; this one is the technical record.
+
+- [x] `pytest tests/` green — **420 passing, 0 failing** (Aug 22, on merged `main`)
+- [x] All branches merged into `main` — `sai`, `sai-person-c`, `johniton`, `harsh`
+      and `origin/sai` were all ancestors of `harsh`; `main` fast-forwarded cleanly
+      with nothing stranded
+- [x] Second review pass on the merged tree — three further defects found and fixed
+      (progress.md §4, bugs 13–15). Bug #13 matters most: the extractive fast path
+      was routing on the RRF score, so **adding a Groq key before that fix would have
+      bypassed the model on a roughly arbitrary half of all queries**
 - [x] `.env` not committed; no keys in history — verified clean
 - [x] Public HTTPS URL verified end to end: all endpoints 200, all guardrail categories
       refusing, core RAG 12–27 ms at the full 4,000 docs

@@ -174,7 +174,8 @@ src/vrag/
   guardrails/      input gate · retrieval gate · grounding check
   harness/         orchestrator · retries/breakers · semantic cache
   llm/  stt/       provider implementations + mocks
-  bench/           retrieval · latency · guardrail evaluation
+  bench/           retrieval · latency · guardrails · gate discrimination ·
+                   answer quality · STT word error rate
   api/             FastAPI server
-tests/             415 tests, no network required
+tests/             420 tests, no network required
 ```
